@@ -413,6 +413,13 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
      **fork 里的 `QEBSPIL_SETTLE_MS`（默认 5000）不能去掉**：`exit` 之后 slbounce 会立刻做
      Secure Launch，而 DSP 刚放出复位、handover 还没做完 —— 不等就会变成"同一份 dtb 有时能
      attach、有时 `SMP2P … -19`"（设 0 即退回旧行为。**实测 2000 ms 不够**——ADSP 仍是 `SMP2P … -19`、不 attach；5000 ms 稳定，想省启动时间可试 3000）。
+   **能不能干脆不要 qebspil，让内核在 EL2 自己把 DSP 拉起来？** 实测不行，两条路都堵死：
+   `PAS_AUTH_AND_RESET` 在 EL2 会返回成功但不放复位；而 LPASS 的 QDSP6SS（DSP 的复位/启动
+   寄存器块）在 EL2 下读回常量 `0x1`、写入被丢弃（对照：同样代码在 EL1 读到
+   `RST_EVB=0x09080000`、`BOOT_STATUS=1`，是一个正在跑的 DSP 该有的值）。原因是 EL1 那些
+   时钟/复位/XPU 授权是 QHEE 在 PAS 里顺带做的，而主线 sc8180x 的设备树里没有 `lpasscc`、
+   `aoss_reset` 这类节点，内核在 EL2 没有合法手段去投它们 ⇒ **EL2 音频只能靠切换前预启动**。
+
 3. 满足上面两条时，`09_xiaomi_book_dtb` 会自动多生成一条
    `Arch Linux (Xiaomi Book S 12.4, <kernel>, EL2 via slbounce)` 条目。
    **默认启动项仍然是 EL1 那条**，EL2 只是菜单里多出来的一个选项。
@@ -437,7 +444,7 @@ EBS 回调要趁 QHEE 还活着的时候跑，slbounce 的 Secure-Launch 是在�
 | NVMe / eMMC / USB / 触摸板 / WiFi / 电池+充电 | ✅ |
 | 音频（ADSP） | ✅ 前提是先 `load qebspilaa64-stdpas.efi`（内核侧 attach 补丁已随内核包提供） |
 | 看门狗 | ⚠️ 必须让 systemd 喂它（本包提供的 `99-qcom-watchdog.conf`，**`RuntimeWatchdogSec=10s`** → 每 5 秒 ping 一次）。EL1 下是 QHEE 在喂；EL2 下没人喂就会静默复位。硬件计数上限约 32 s，用 30 s 时仍观察到 EL2 开机 28–92 s 静默复位（无 panic、无关机日志），改 10 s 后同一配置稳定跑 400 s 以上 |
-| 传感器（SLPI） | ⛔ 它的电源域是 LCX+LMX，而 EFI 阶段没人能投 RPMh（qebspil 没有 RPMh 驱动），内核在 EL2 又启动不了它（PAS 只认证不放复位、QDSP6SS 寄存器碰不得）→ **EL2 下无解** |
+| 传感器（SLPI） | ⛔ 它的电源域是 LCX+LMX，而 EFI 阶段没人能投 RPMh（qebspil 没有 RPMh 驱动），内核在 EL2 又启动不了它（PAS 只认证不放复位；QDSP6SS 窗口在 EL2 读回常量 1、写入被丢弃）→ **EL2 下无解** |
 | CDSP | ✅ 同音频：靠 `qebspilaa64-stdpas.efi` 在切换前启动，内核 attach |
 | USB-C（pmic-glink）、LMH 热管理 | ⛔ 在 EL2 下无意义，EL2 设备树里已禁用 |
 | 音量键 | ⚠️ SPMI 的 APID 写权限归固件（`disallowed SPMI write`），不影响启动 |
