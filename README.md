@@ -410,6 +410,10 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
      `qcom,broken-reset` attach。源码：<https://github.com/CerteKim/qebspil-stdpas>
      （fork 自 stephan-gh/qebspil），`git clone --recursive` 之后 `make SCM_BACKEND=std`，
      产物就是 `out/qebspilaa64-stdpas.efi`）
+     **为什么必须用这个 fork**：上游默认的 ABL 后端走固件的 `QCOM_SCM_PROTOCOL` + `TZ_PIL_*`，
+     在本机固件上连 ADSP 都起不来（per-subsystem 的 `PIL_PROXY_*` 协议根本没发布，proxy vote
+     直接 `Not Found`；跳过投票后 SIP 调用也只是"返回成功"）。`std` 后端走裸
+     `QCOM_SCM_SVC_PIL`，ADSP/CDSP 正常——但对 SLPI 仍是假成功，见下面的能力表。
      **fork 里的 `QEBSPIL_SETTLE_MS`（默认 5000）不能去掉**：`exit` 之后 slbounce 会立刻做
      Secure Launch，而 DSP 刚放出复位、handover 还没做完 —— 不等就会变成"同一份 dtb 有时能
      attach、有时 `SMP2P … -19`"（设 0 即退回旧行为。**实测 2000 ms 不够**——ADSP 仍是 `SMP2P … -19`、不 attach；5000 ms 稳定，想省启动时间可试 3000）。
@@ -444,7 +448,7 @@ EBS 回调要趁 QHEE 还活着的时候跑，slbounce 的 Secure-Launch 是在�
 | NVMe / eMMC / USB / 触摸板 / WiFi / 电池+充电 | ✅ |
 | 音频（ADSP） | ✅ 前提是先 `load qebspilaa64-stdpas.efi`（内核侧 attach 补丁已随内核包提供） |
 | 看门狗 | ⚠️ 必须让 systemd 喂它（本包提供的 `99-qcom-watchdog.conf`，**`RuntimeWatchdogSec=10s`** → 每 5 秒 ping 一次）。EL1 下是 QHEE 在喂；EL2 下没人喂就会静默复位。硬件计数上限约 32 s，用 30 s 时仍观察到 EL2 开机 28–92 s 静默复位（无 panic、无关机日志），改 10 s 后同一配置稳定跑 400 s 以上 |
-| 传感器（SLPI） | ⛔ 它的电源域是 LCX+LMX，而 EFI 阶段没人能投 RPMh（qebspil 没有 RPMh 驱动），内核在 EL2 又启动不了它（PAS 只认证不放复位；QDSP6SS 窗口在 EL2 读回常量 1、写入被丢弃）→ **EL2 下无解** |
+| 传感器（SLPI） | ⛔ 唯一能启动 SLPI 的是 **EL1 内核**。EFI 侧（qebspil）对 `pas_id=12` 是**假成功**：三次 SCM 调用都返回 `a0=0`，核却从未启动（SMP2P item 从未分配，attach 报 `-19`），而且同样的三次调用在 **EL1**（QHEE 活着）也一样假成功。已逐条实测排除：电源域（换 CX/MX、LCX/LMX 零票仍能起）、SCM 入口（ABL/SIP 后端连 ADSP 都是空操作）、metadata（与内核逐字节相同）、加载与启动顺序（ADSP 先起 + 3 s 再起 SLPI 仍失败）。内核在 EL2 自己起也不行（PAS 不放复位；QDSP6SS 读回常量 1、写被丢弃）→ **EL2 下无解**。⚠️ EBS 阶段对 DSP 发 `PAS_SHUTDOWN` 会**挂死整机** |
 | CDSP | ✅ 同音频：靠 `qebspilaa64-stdpas.efi` 在切换前启动，内核 attach |
 | USB-C（pmic-glink）、LMH 热管理 | ⛔ 在 EL2 下无意义，EL2 设备树里已禁用 |
 | 音量键 | ⚠️ SPMI 的 APID 写权限归固件（`disallowed SPMI write`），不影响启动 |
@@ -468,7 +472,8 @@ QDSP6SS 寄存器窗口被 XPU 挡住、**一读就卡死整机**（会僵到看
 能自己在 EL2 启动它（TZ 的 PAS 对 MSS 有效）。
 
 **说明**：EL2 设备树（`sc8180x-el2.dtso`）只做 EL2 必需的改动（关掉 zap-shader、
-`qcom,shm-bridge-vmid` 用 self-owner、禁用固件持有的
-ADSP/CDSP/SLPI 与 pmic-glink/LMH）。EL1 的设备树不受影响。
+`qcom,shm-bridge-vmid` 用 self-owner、把固件持有的 ADSP/CDSP/SLPI 从 `disabled` 改成
+`qcom,broken-reset` + `qcom,needs-tzmem` 的 attach 形态、禁用 pmic-glink/LMH）。
+EL1 的设备树不受影响。
 
 **回退**：出问题就选 EL1 那条；两边可以随时来回切。

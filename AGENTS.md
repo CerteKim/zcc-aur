@@ -196,6 +196,10 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   而它想取代的 context-bank 路径在本板本来就是好的。
 * **IRIS/VPU 视频不在补丁集里**：硬件卡在 TZ/VTL1，DT 里 `venus` 节点保持 `disabled`。
 * **`driver_deferred_probe_timeout` 用配置表达，不要改 `drivers/base/dd.c`**（见 §5.1）。
+* **SLPI 在 EL2 下不要再去 EFI 侧折腾**：唯一能启动 SLPI 的是 EL1 内核；qebspil 的
+  `std` 与 `abl` 两种 SCM 后端对 `pas_id=12` 都是"返回成功但核不启动"。电源域、
+  metadata、加载顺序、启动顺序都已实测排除；在 EBS 阶段发 `PAS_SHUTDOWN` 会挂死整机。
+  要传感器就回 EL1，要 KVM 就进 EL2，二者在这台机器上互斥。
 * **GRUB 核是手工资产**：不要试图用 `grub-install`「修好」它。
 
 ---
