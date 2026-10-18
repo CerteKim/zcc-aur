@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Sun, 18 Oct 2026 20:42:00 +0800
+Subject: [PATCH] soundwire: qcom: reset the link when the clock-stop handshake
+ fails
+
+The WCD9340's SoundWire master stops the bus clock whenever the last user
+goes idle, and the two WSA881x amplifiers acknowledge that handshake only
+while they are powered.  They are powered down by their own runtime PM
+(SD_N goes high) on the same three second autosuspend timer, so the
+handshake can arrive after the last Slave that could have acknowledged it
+is already gone:
+
+  qcom_swrm_irq_handler: SWR CMD error, fifo status 0x3e000206, flushing fifo
+  swrm_wait_for_rd_fifo_avail err read underflow
+  soundwire sdw-master-0-0: trf on Slave 15 failed:-5 read addr 44 count 1
+  soundwire sdw-master-0-0: SDW_SCP_STAT bread failed:-5
+  qcom-soundwire wcd934x-soundwire.6.auto: prepare clock stop failed -5
+
+Returning that error from swrm_runtime_suspend() latches
+dev->power.runtime_error on the controller, and from then on every
+pm_runtime_resume_and_get() on it fails with -EINVAL, so the ASoC card can
+never open a PCM again -- each attempt dies in
+
+  ASoC error (-22): at snd_soc_pcm_component_pm_runtime_get()
+
+and no amount of restarting PipeWire brings it back before a reboot.  The
+amplifiers stay off the bus as well, because nothing re-enumerates them.
+
+A missing acknowledgement is a dead link, not a failed suspend: skip the
+clock stop, remember that the link needs a reset, and take the existing
+reset-and-re-enumerate path on the way back up.  That is the same path the
+master already takes when a Slave asks for clock-stop mode 1, and it
+leaves the amplifiers attached again on the next open.  The fallback also
+covers a failed exit from clock stop on resume, which used to be logged
+and ignored while the bus stayed wedged.
+
+---
+ drivers/soundwire/qcom.c | 85 ++++++++++++++++++++++++++++++++++++------------
+ 1 file changed, 57 insertions(+), 28 deletions(-)
+
+diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+--- a/drivers/soundwire/qcom.c
++++ b/drivers/soundwire/qcom.c
+@@ -232,6 +232,12 @@
+ 	u32 slave_status;
+ 	u32 wr_fifo_depth;
+ 	bool clock_stop_not_supported;
++	/*
++	 * The last clock-stop handshake did not complete, so the link has to be
++	 * reset and re-enumerated on the way back up instead of being resumed
++	 * from a clock stop nobody acknowledged.
++	 */
++	bool link_reset_required;
+ };
+ 
+ struct qcom_swrm_data {
+@@ -1842,23 +1848,7 @@
+ 
+ 	clk_prepare_enable(ctrl->hclk);
+ 
+-	if (ctrl->clock_stop_not_supported) {
+-		reinit_completion(&ctrl->enumeration);
+-		ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
+-		usleep_range(100, 105);
+-
+-		qcom_swrm_init(ctrl);
+-
+-		usleep_range(100, 105);
+-		if (!swrm_wait_for_frame_gen_enabled(ctrl))
+-			dev_err(ctrl->dev, "link failed to connect\n");
+-
+-		/* wait for hw enumeration to complete */
+-		wait_for_completion_timeout(&ctrl->enumeration,
+-					    msecs_to_jiffies(TIMEOUT_MS));
+-		qcom_swrm_get_device_status(ctrl);
+-		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
+-	} else {
++	if (!ctrl->clock_stop_not_supported && !ctrl->link_reset_required) {
+ 		reset_control_reset(ctrl->audio_cgcr);
+ 
+ 		if (ctrl->version == SWRM_VERSION_1_7_0) {
+@@ -1888,10 +1878,38 @@
+ 			dev_err(ctrl->dev, "link failed to connect\n");
+ 
+ 		ret = sdw_bus_exit_clk_stop(&ctrl->bus);
+-		if (ret < 0)
+-			dev_err(ctrl->dev, "bus failed to exit clock stop %d\n", ret);
++		if (ret >= 0)
++			return 0;
++
++		dev_warn(ctrl->dev,
++			 "bus failed to exit clock stop %d, resetting the link\n",
++			 ret);
+ 	}
+ 
++	/*
++	 * Either the Slaves asked for clock-stop mode 1, which this master
++	 * cannot hand off to, or the handshake above never completed because the
++	 * Slaves that had to acknowledge it had already been powered down by
++	 * their own runtime PM.  Both leave behind a bus nobody can address, so
++	 * reset the link and let the hardware enumerate the Slaves again.
++	 */
++	ctrl->link_reset_required = false;
++	reinit_completion(&ctrl->enumeration);
++	ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
++	usleep_range(100, 105);
++
++	qcom_swrm_init(ctrl);
++
++	usleep_range(100, 105);
++	if (!swrm_wait_for_frame_gen_enabled(ctrl))
++		dev_err(ctrl->dev, "link failed to connect\n");
++
++	/* wait for hw enumeration to complete */
++	wait_for_completion_timeout(&ctrl->enumeration,
++				    msecs_to_jiffies(TIMEOUT_MS));
++	qcom_swrm_get_device_status(ctrl);
++	sdw_handle_slave_status(&ctrl->bus, ctrl->status);
++
+ 	return 0;
+ }
+ 
+@@ -1910,17 +1928,28 @@
+ 					ctrl->intr_mask);
+ 		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
+ 				ctrl->intr_mask);
+-		/* Prepare slaves for clock stop */
++		/*
++		 * Prepare slaves for clock stop.  The Slaves on this bus power
++		 * themselves down from their own runtime PM, so the handshake can
++		 * arrive after the last one that could have acknowledged it is
++		 * gone.  That is not a reason to fail the suspend: returning the
++		 * error latches dev->power.runtime_error, after which every
++		 * pm_runtime_resume_and_get() on this device fails with -EINVAL
++		 * and the ASoC card can never open a PCM again until it is
++		 * re-probed.  Reset the link on the way back up instead.
++		 */
+ 		ret = sdw_bus_prep_clk_stop(&ctrl->bus);
+ 		if (ret < 0 && ret != -ENODATA) {
+-			dev_err(dev, "prepare clock stop failed %d", ret);
+-			return ret;
+-		}
+-
+-		ret = sdw_bus_clk_stop(&ctrl->bus);
+-		if (ret < 0 && ret != -ENODATA) {
+-			dev_err(dev, "bus clock stop failed %d", ret);
+-			return ret;
++			dev_warn(dev, "prepare clock stop failed %d, resetting the link on resume\n",
++				 ret);
++			ctrl->link_reset_required = true;
++		} else {
++			ret = sdw_bus_clk_stop(&ctrl->bus);
++			if (ret < 0 && ret != -ENODATA) {
++				dev_warn(dev, "bus clock stop failed %d, resetting the link on resume\n",
++					 ret);
++				ctrl->link_reset_required = true;
++			}
+ 		}
+ 	}
+ 
