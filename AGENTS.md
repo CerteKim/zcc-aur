@@ -194,7 +194,21 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 * **fastrpc 的 remote-heap 补丁不要装回来**：它假定 sensors PD 必须走 remote heap，但本机
   fastrpc 节点没有 `memory-region`，remote-heap 分配会把 DSP 打死（整机起不来）；
   而它想取代的 context-bank 路径在本板本来就是好的。
-* **IRIS/VPU 视频不在补丁集里**：硬件卡在 TZ/VTL1，DT 里 `venus` 节点保持 `disabled`。
+* **IRIS/VPU 视频不在补丁集里，DT 里 `venus` 节点保持 `disabled`**。2026-10 在 7.2 上
+  又实测了一轮（含 Windows KMD 逆向），卡点已精确定位，重新开工前先读这段：
+  - `MP/0x16` assign **从 EL1 可用**：`src HLOS -> {0x0b:r, HLOS:rw}` 返回 0。6.18 上
+    “六组全 -EINVAL”是 `qcom_tzmem` 走 SHM bridge 的差异（7.2 把 sc8180x 放进了
+    blocklist、改走普通内存），不是 VTL1 拦截；
+  - Venus510 的寄存器布局和主线 sm8250 **不同**：`0xB0000` wrapper 不能碰（第一笔写
+    就挂死 NoC），中断状态/掩码/清除在 AON 组 `0xE000C/0xE0010/0xE0014`，AON/BRIC 要写
+    `0xE2000=0`、`0xE2010=0`、`0xE0018=0x55`、`0xE0010=0x1F6`；
+  - **不要手动投 video 的 reset**：这台机器的复位归 TZ 的 PAS auth，`reset_control_bulk_*`
+    会让 `qcom_scm_pas_auth_and_reset(9)` 不返回；
+  - 按上面改完：PAS auth、`mem_protect_video_var` 都能过（auth 可能耗时 ~20 s），卡点
+    在固件启动的第一笔 **CPU_CS 写**（`UC_REGION_ADDR`），对应 Windows 独有的 XPU
+    unlock（PIL/6 `TreeDirectPerformUnlockXpu`）；从 Linux 发 PIL/6 已知冻结整机 → 到此为止；
+  - Windows 侧逆向结论（`qcdxkm8180.sys` 的 Venus510 上电序列、寄存器表）在
+    `debug/windows-video/KMD-POWERON.md`（本机，不入库；二进制和反汇编同样不入库）。
 * **`driver_deferred_probe_timeout` 用配置表达，不要改 `drivers/base/dd.c`**（见 §5.1）。
 * **SLPI 在 EL2 下不要再去 EFI 侧折腾**：唯一能启动 SLPI 的是 EL1 内核；qebspil 的
   `std` 与 `abl` 两种 SCM 后端对 `pas_id=12` 都是"返回成功但核不启动"。电源域、

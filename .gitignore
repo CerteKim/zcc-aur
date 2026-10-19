@@ -23,3 +23,6 @@ packages/*/*.tar.gz
 packages/*/*.tar.xz
 packages/*/pkg/
 packages/*/*.tar.zst
+
+# VPU/venus 探针的本地产物（含 Windows 专有二进制与反汇编，不入库）
+debug/
