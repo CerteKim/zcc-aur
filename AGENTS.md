@@ -214,6 +214,42 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   `std` 与 `abl` 两种 SCM 后端对 `pas_id=12` 都是"返回成功但核不启动"。电源域、
   metadata、加载顺序、启动顺序都已实测排除；在 EBS 阶段发 `PAS_SHUTDOWN` 会挂死整机。
   要传感器就回 EL1，要 KVM 就进 EL2，二者在这台机器上互斥。
+* **USB-C 的 DisplayPort/HDMI 输出暂不可用（2026-10 封档）**。接扩展坞
+  （VIA hub + AX88179 + Billboard）时 Windows 下 HDMI 正常；Linux 下
+  `card0-DP-1` 存在但永远 `disconnected`，SBU mux 的 enable（GPIO 152）也不会拉低。
+  重新开工前先读这段：
+  - Windows 走 **PMIC 自己的 UCSI**：`qcusbcucsi8180.sys` 绑定 `ACPI\QCOM04A9`
+    （HID_UCS0）；ACPI `USBC000`（`_DSM` GUID `6f8398c2-7ca4-11e4-ad36-631042b5008f`，
+    func1 `OPMW` / func2 `OPMR`，`_CRS` 影子在 `0x9FF90000`，48 字节 =
+    VERS/CCI/CTRL/MSGI/MSGO）把命令转给 `PMGK`（`QCOM049A`），后者经
+    `\_SB.ABD` 的虚拟 I2C（地址 0x03）访问 PMIC 的 UCSI 寄存器块，`USBN`
+    再把结果镜像回 `0x9FF90000` 并 `Notify(UCSI)`。`SET_NEW_CAM` 在这条路上可用。
+  - DSDT 里的 `UCS0`（`QCOM04A9`）只有端口状态（`0x9FF90040`，
+    INFO/UPDT/CCM0/DIS0/CCM1/DIS1）和 SBU mux/orientation GPIO
+    （38/58/100/152/187/188）；它的 `UPAN` 解 SC8180X PAN 打包字
+    （port/CC/mux/pin/HPD/IRQ，mux==2 才是 DP），与 `pmic_glink_altmode`
+    的解析逐位一致。PAN/mux/HPD 两边是同一套，**缺的只是 alt mode 入口**。
+  - Linux 的 `ucsi_glink` 走 **AOP GLINK UCSI 代理**，是另一条服务：
+    `GET_CAPABILITY` 的 `features=0`，`SET_NEW_CAM` 返回 `EOPNOTSUPP`。
+    `pmic_glink_altmode` 的 SC8180X quirk 能 ack `PAN_EN`，但 0x13 上只有
+    UCSI 通知位图（`0x80/0x100/0x10000`），没有 DP 打包字 —— 固件自己停在
+    USB3-only。
+  - **不要**改用通用 `qcom,pmic-glink`（USBC_PAN）：`PAN_EN` 会超时（-110），
+    而且会把 ADSP 的 charger PD 带崩，`qcom-battmgr` 全属性 -110。翻插头、
+    `power_role=source` 也都试过，无效。
+  - SC8180X 的 PMIC 是 PM8150/PM8150C/PM8180/SMB2351，**没有 PM8150B**，
+    所以 SM8150-HDK 那套 `pm8150b_typec` TCPM + `altmodes/displayport` +
+    `CONFIG_TYPEC_DP_ALTMODE` 的 AP 驱动路线在这里用不了；Chromebook 的
+    EC 路线更不适用。
+  - `ABD`（`QCOM0427`）在 DSDT 里没有 `_CRS`，唯一的 SSDT 是 Xiaomi WMI
+    `SmbiosSetting`（RPMB / `UCS0.ECC0` 查询），不含 ABD 资源 → 它是 AOP
+    虚拟总线，DT 内核够不到，PMIC UCSI 只能从 AOP 侧进。
+  - 结论：要继续只能逆向 Windows 的 `qcpmicglink`/`qcusbcucsi`，看 AOP ABD 上的
+    UCSI 事务格式，在 Linux 实现对应的 AOP 客户端；之后 `SET_NEW_CAM` + 现有的
+    PAN/mux/HPD 链路应该就能收尾。ACPI 原始表、`ssdt.dsl` 和 `dump-acpi.py`
+    在本机 `~/repo/acpi-dumps/`（不入库），DP0 测试 DTB/补丁在
+    `debug/dp0-test/`（gitignore）。注意：只把 DP0 在 DTS 里 `okay` 只会让
+    `card0-DP-1` 出现，HDMI 仍然不能用，不要把它当成修复提交。
 * **GRUB 核是手工资产**：不要试图用 `grub-install`「修好」它。
 
 ---

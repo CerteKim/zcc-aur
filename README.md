@@ -385,6 +385,10 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
 * **屏幕自动旋转还有一个 GNOME 侧的坑**：mutter 在登录时可能不去认领加速度计
   （mutter#4931），表现为 `HasAccelerometer=true` 但屏幕永不旋转。这属于用户会话
   配置，仓库不接管。
+* **USB-C 的 HDMI/DP 输出暂时不可用**：Windows 下正常，Linux 下 `card0-DP-1`
+  会出现但一直 `disconnected`（扩展坞的 Billboard 接口也是同一个原因）。SC8180X
+  的 PD/alt-mode 由 AOP 固件管，Linux 的 AOP GLINK UCSI 代理不支持 alt mode；
+  完整定位与后续逆向方向见 AGENTS §7 的「USB-C 的 DisplayPort/HDMI」条目。
 
 ---
 
