@@ -90,7 +90,11 @@ build() {
     unset CFLAGS
 
     # -j4 on purpose: this board's build host has 8 cores but little RAM.
-    make -j4 all modules "${_dtbs[@]}"
+    # Build the explicit DTBs in a second make: listing them together with
+    # `all modules` makes kbuild run two DTC jobs for the same target, which
+    # occasionally produces a spurious syntax error in the shared sc8180x.dtsi.
+    make -j4 all modules
+    make -j4 "${_dtbs[@]}"
 }
 
 _package() {
