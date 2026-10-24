@@ -1,0 +1,87 @@
+From 499c1f2507cda83dc897ec7a746f47e1868401e1 Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sun, 25 Oct 2026 02:20:05 +0800
+Subject: [PATCH] phy: qcom-qmp-combo: harden the DP/USB3 refcounts, force DP
+ PHY re-init
+
+Re-apply the two local fixes that made the 7.2-11 stack light the dock on
+its first attach:
+
+  - qmp_combo_dp_exit()/qmp_combo_com_exit() must tolerate an already
+    zero refcount; the forced msm PHY re-init can call exit before any DP
+    init happened.
+  - Ignore a USB3-only mux request while the DP PHY is initialized, so an
+    altmode notification cannot steal the combo PHY from msm DP.
+
+msm_dp_display_phy_prepare() now does the force host_phy_exit() before
+host_phy_init(), matching the sequence that re-ran dp_aux_init() on the
+working 7.2-11 build.
+---
+ drivers/gpu/drm/msm/dp/dp_display.c       |  2 +-
+ drivers/phy/qualcomm/phy-qcom-qmp-combo.c | 19 +++++++++++++++++--
+ 2 files changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index d84bef45a..a905de3c4 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -926,7 +926,7 @@ bool msm_dp_display_phy_prepare(struct msm_dp *msm_dp_display)
+ 	if (ret)
+ 		return false;
+ 
+-	dp->phy_initialized = false;
++	msm_dp_display_host_phy_exit(dp);
+ 	msm_dp_display_host_phy_init(dp);
+ 	msm_dp_aux_enable_xfers(dp->aux, true);
+ 
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index cdcfad2e8..21346d6a5 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -3772,8 +3772,12 @@ static int qmp_combo_com_exit(struct qmp_combo *qmp, bool force)
+ {
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+ 
+-	if (!force && --qmp->init_count)
+-		return 0;
++	if (!force) {
++		if (!qmp->init_count)
++			return 0;
++		if (--qmp->init_count)
++			return 0;
++	}
+ 
+ 	reset_control_bulk_assert(cfg->num_resets, qmp->resets);
+ 
+@@ -3812,10 +3816,14 @@ static int qmp_combo_dp_exit(struct phy *phy)
+ 
+ 	mutex_lock(&qmp->phy_mutex);
+ 
++	if (!qmp->dp_init_count)
++		goto out_unlock;
++
+ 	qmp_combo_com_exit(qmp, false);
+ 
+ 	qmp->dp_init_count--;
+ 
++out_unlock:
+ 	mutex_unlock(&qmp->phy_mutex);
+ 
+ 	return 0;
+@@ -4492,6 +4500,13 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_s
+ 		return 0;
+ 	}
+ 
++	/*
++	 * The SC8180X AOP never sends the DP notification, so altmode keeps
++	 * forcing USB3-only while the DP display path owns the combo PHY.
++	 */
++	if (new_mode == QMPPHY_MODE_USB3_ONLY && qmp->dp_init_count)
++		return 0;
++
+ 	if (qmp->qmpphy_mode != QMPPHY_MODE_USB3_ONLY && qmp->dp_powered_on) {
+ 		dev_dbg(qmp->dev, "typec_mux_set: DP PHY is still in use, delaying switch\n");
+ 		return 0;
+-- 
+2.56.0
+

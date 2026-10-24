@@ -389,7 +389,7 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
   altmode 路径：connector graph 把 QMP combo PHY 和 SBU mux 接到
   `pmic_glink_altmode`，`xiaomi_usbc_dp` 只在 AOP 缺失 DP 通知时补一次
   attach/detach。QMP 由 altmode 切到 DP-only（pin C），DP 走 2 lane；扩展坞的 USB3 会掉到 USB2（这是 10-23 能点亮那条手工链路的取舍）。
-  HPD 走 msm DP bridge；helper 在报 attach 前强制重跑一次 DP PHY/AUX init。
+  HPD 走 msm DP bridge；helper 在报 attach 前强制重跑一次 DP PHY/AUX init，并重新加回 7.2-11 能点亮时的 QMP refcount guard / force `host_phy_exit()`。
   2026-10-25 实测：HPD、SBU GPIO、AOP `SET_NEW_CAM` 都能过，但 AUX/DPCD
   仍 `-110`，`card0-DP-1` 一直 `disconnected`。剩余重点在 dock/显示器/线
   或 PMIC 侧 SS 通道；**在 AUX 通过前不要拿它做日常外接屏**。
