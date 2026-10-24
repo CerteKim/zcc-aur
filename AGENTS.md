@@ -42,7 +42,7 @@ packages/<pkgname>/       每个包一个目录，makepkg 在这里跑
   PKGBUILD
   *.patch                 iio-sensor-proxy-ssc / rmtfs / linux-mibook-mainline
   *.install               pacman 钩子（提示、DKMS 重建、disable 单元）
-  0001..0056-*.patch      linux-mibook-mainline 的补丁集（平铺）
+  0001..0057-*.patch      linux-mibook-mainline 的补丁集（平铺）
   base.config             linux-mibook-mainline：ALARM bring-up 配置
   xiaomi-only.config      在其上的精简片段（含两个不能删的选项，见 §5）
 scripts/
@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.2.tar.xz`，delta 是平铺的 56 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.2.tar.xz`，delta 是平铺的 57 个补丁，
   它们是分支 `xiaomi-mainline-7.2`（基线 `upstream-v7.2`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -151,6 +151,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 | 0054 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the ramoops node`。DTS 的 `ramoops@a0500000` 每次启动四个 zone 都报 `uncorrectable error in header`，1 MiB 保留区只换来日志噪声；删掉节点，连带去掉只为它加的 `PSTORE_CONSOLE`/`PSTORE_RAM` 覆盖。 |
 | 0055 | `power: supply: qcom_battmgr: match the battery chemistry case-insensitively`。`battery_chemistry` 是 4 字节定宽、无 NUL 的字段；本机固件报 `"Lion"`，而驱动拿 `BATTMGR_CHEMISTRY_LEN`（4）去比全大写 `"LIO"`，所以 `technology` 一直是 `Unknown`，每次 BAT_INFO 刷新都打一条 `Unknown battery technology 'Lion'`。改成只比前 3 个有效字符并忽略大小写（`LIP`/`LiP` 两种写法随之合并）。上游后来只修了长度 4→3、没管大小写，跟进新基线时注意合并。 |
 | 0056 | `drm/msm/dp: deliver the injected HPD through the msm DP bridge`。`pmic_glink_altmode` 的 aux HPD bridge 只有在 DP connector probe 之前注册才会被 `drm_bridge_connector` 选为 `bridge_hpd`，顺序不保证。新增 `msm_dp_display_phy_prepare()`（强制重跑 `host_phy_init()`/`dp_aux_init()`，不 `phy_exit`），helper 在报 attach 前调用它，并直接调 msm DP bridge 的 `hpd_notify` + hotplug。 |
+| 0057 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: route the QMP mode mux`。QMP 节点加 `mode-switch;`，altmode 因此也会驱动 combo 的 mode mux；helper 默认 `pin_assignment=C`（DP-only），对应 10-23 能点亮的手工链路。代价是该口 USB3 掉到 USB2；`pin_assignment=3` 可回到 USB3+DP 试验。 |
 
 ---
 
@@ -223,10 +224,12 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   QMP/SBU 不会切，而是 **AOP 不发 SC8180X 的 packed PAN 通知**：
   `pmic_glink_altmode` 收不到 DP transition；而 0x13 上实际是 UCSI 通知位图，
   被 altmode 误当成 PAN 会切 safe mode。现在的实现：
-  - `0050`：connector 只保留 graph endpoint（port@1→QMP、port@2→SBU）；
-    QMP 保持 `orientation-switch` + 默认 `USB3DP`（2 lane DP + USB3），
-    SBU mux 保持 `mode-switch`/`orientation-switch`；打开 DP0；给
-    `pmic-glink` 加 `qcom,no-pan-notifications`，并加 `xiaomi-usbc-dp` 节点。
+  - `0050`/`0057`：connector 只保留 graph endpoint（port@1→QMP、port@2→SBU）；
+    QMP 加 `mode-switch` + `orientation-switch`，SBU mux 保持
+    `mode-switch`/`orientation-switch`；打开 DP0；给 `pmic-glink` 加
+    `qcom,no-pan-notifications`，并加 `xiaomi-usbc-dp` 节点。`0057` 让
+    altmode 把 QMP 切到 **DP-only**（默认 pin assignment C），扩展坞 USB3
+    会掉到 USB2；`pin_assignment=3` 可回到 USB3+DP 试验。
   - `0051`：`pmic_glink_altmode` 增加 `pmic_glink_altmode_report_dp()`，把
     attach/detach 作为一次 transition **同步**交给标准 handle（typec
     switch/mux），并可选择不发 HPD；`no_pan` 时忽略 0x13，避免把 UCSI
@@ -239,14 +242,15 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
     `host_phy_init()`/`dp_aux_init()`，不调 `phy_exit()`），HPD 则直接调
     msm DP bridge 的 `hpd_notify` + `drm_kms_helper_hotplug_event()`。
   - `modules-load.d/xiaomi-usbc-dp.conf` 开机加载。
-  - QMP 默认 `USB3DP`，扩展坞 USB3 保持 10G；DP 走 2 lane。
+  - QMP 由 altmode 切到 DP-only（pin C）；DP 走 2 lane，扩展坞 USB3 会掉。
   - **2026-10-25 实测状态**：HPD 已通（`HPD 1 via msm_dp_bridge_hpd_notify`），
     SBU GPIO 正常（152 low / 100 随 orientation），raw pmic_glink client 发
     `SET_NEW_CAM am=0x301` 也被 AOP 接受（CCI=0x80001000），但 AUX/DPCD
-    仍然 `-110`，`DP-1` 一直 disconnected。主机侧（HPD/SBU/QMP 模式/PHY
-    re-init/AOP CAM）都已试过，剩余重点转向 **dock/显示器/线** 或 PMIC 侧
-    的 SS 通道；不要再从 QMP 重头试。`orientation_override`（0=UCSI、
-    1=normal、2=reverse）和 `pin_assignment`（默认 D）保留为调试参数。
+    仍然 `-110`，`DP-1` 一直 disconnected（当时 QMP 仍是 USB3DP）。
+    `0057` 改成 DP-only 后的包尚未实测；如果仍失败，主机侧（HPD/SBU/QMP
+    模式/PHY re-init/AOP CAM）就都排除了，剩余重点转向 dock/显示器/线
+    或 PMIC 侧 SS 通道；不要再从 QMP 重头试。`orientation_override`（0=UCSI、
+    1=normal、2=reverse）和 `pin_assignment`（默认 C/DP-only）保留为调试参数。
   - 旧的 QMP USB3-only guard、DPCD sink 轮询、altmode unbind、xHCI/NIC hack
     全部删除；不要装回 7.2-9..14 的 helper。
   旧的逆向结论保留（重新开工前先读）：
@@ -318,7 +322,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 56 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 57 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与

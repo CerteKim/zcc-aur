@@ -388,7 +388,7 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
 * **USB-C 的 HDMI/DP 输出（7.2-16 测试中）**。7.2-16 起改成 SC8180X 的标准
   altmode 路径：connector graph 把 QMP combo PHY 和 SBU mux 接到
   `pmic_glink_altmode`，`xiaomi_usbc_dp` 只在 AOP 缺失 DP 通知时补一次
-  attach/detach。QMP 保持默认 USB3+DP（2 lane），扩展坞的 USB3 不再掉 USB2。
+  attach/detach。QMP 由 altmode 切到 DP-only（pin C），DP 走 2 lane；扩展坞的 USB3 会掉到 USB2（这是 10-23 能点亮那条手工链路的取舍）。
   HPD 走 msm DP bridge；helper 在报 attach 前强制重跑一次 DP PHY/AUX init。
   2026-10-25 实测：HPD、SBU GPIO、AOP `SET_NEW_CAM` 都能过，但 AUX/DPCD
   仍 `-110`，`card0-DP-1` 一直 `disconnected`。剩余重点在 dock/显示器/线
@@ -396,7 +396,7 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
   如果方便，用 USB-C→HDMI 小头直插笔记本、或把同一套 dock/显示器接 Windows
   确认 HDMI 是否还能亮，这是区分主机与坞/线的最快方法。调试参数：
   `orientation_override`（0=UCSI、1=normal、2=reverse）和 `pin_assignment`
-  （默认 D）。
+  （默认 C/DP-only；`3` 可回到 USB3+DP 试验）。
 * **USB-C 的 HDMI/DP 输出曾经不可用**：Windows 下正常，Linux 下 `card0-DP-1`
   会出现但一直 `disconnected`（扩展坞的 Billboard 接口也是同一个原因）。SC8180X
   的 PD/alt-mode 由 AOP 固件管，Linux 的 AOP GLINK UCSI 代理不支持 alt mode；
