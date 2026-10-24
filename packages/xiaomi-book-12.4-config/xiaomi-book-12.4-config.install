@@ -2,6 +2,8 @@ post_install() {
     echo "==> 让 systemd 与 udev 看到新单元/规则"
     systemctl daemon-reload || true
     udevadm control --reload 2>/dev/null || true
+    systemd-hwdb update || true
+    udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
 
     echo
     echo "==> WCN3998 蓝牙地址（默认 02:00:00:12:34:56，可改 /etc/conf.d/bluetooth-bdaddr）"
@@ -24,6 +26,19 @@ post_install() {
         echo "    !! /etc/udev/rules.d/99-xiaomi-book-cover-internal.rules 还在（手工时代那份）"
         echo "       /etc 会盖住包里的同名规则。删掉它，免得以后搞不清哪份生效："
         echo "           sudo rm /etc/udev/rules.d/99-xiaomi-book-cover-internal.rules"
+    fi
+
+    echo
+    echo "==> 触控板静止时指针抖动（libinput hysteresis，靠 kernel fuzz）"
+    echo "    已装 /usr/lib/udev/hwdb.d/99-xiaomi-book-touchpad-fuzz.hwdb"
+    echo "    libinput 只在打开设备时读一次 fuzz，所以必须【注销并重新登录】才生效。"
+    echo "    默认 8（约 0.24 mm）；如果还抖就改成 12/16，太粘就改小，"
+    echo "    改完 sudo systemd-hwdb update && sudo udevadm trigger --subsystem-match=input --action=change"
+    if [ -e /etc/udev/hwdb.d/99-xiaomi-book-touchpad-fuzz.hwdb ]; then
+        echo "    !! /etc/udev/hwdb.d/99-xiaomi-book-touchpad-fuzz.hwdb 还在（手工测试那份）"
+        echo "       /etc 会盖住包里的同名文件。删掉它，免得以后搞不清哪份生效："
+        echo "           sudo rm /etc/udev/hwdb.d/99-xiaomi-book-touchpad-fuzz.hwdb"
+        echo "           sudo systemd-hwdb update"
     fi
 
     echo

@@ -13,6 +13,10 @@
 #     It used to ship a libinput quirk for this instead; that quirk could never
 #     match, because libinput's MatchBus/MatchVendor/MatchProduct read the udev
 #     property PRODUCT, which input event nodes do not have on this machine.
+#   * a libinput hwdb entry giving the cover touchpad's absolute axes a small
+#     fuzz.  libinput uses that as its jitter hysteresis; without it the PTP's
+#     position noise moves the pointer while the finger rests.  It is a hwdb
+#     entry rather than a libinput quirk because libinput has no fuzz quirk.
 #   * the RA9530 stylus policy daemon: BLE-battery charge thresholds, plus a gate
 #     that mutes the digitizer's pen collection while the pen sits on its magnetic
 #     dock.  Without the gate the docked pen is reported as "hovering" at the dock
@@ -32,8 +36,8 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=13
-pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, RA9530 pen policy"
+pkgrel=14
+pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, touchpad fuzz, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
 license=('custom')
@@ -49,6 +53,7 @@ source=(
     '09_xiaomi_book_dtb'
     '60-bluetooth-bdaddr.rules'
     '99-xiaomi-book-cover-internal.rules'
+    '99-xiaomi-book-touchpad-fuzz.hwdb'
     'bluetooth-bdaddr.conf'
     'bluetooth-bdaddr.service'
     'bluetooth-bdaddr.sh'
@@ -64,6 +69,7 @@ sha256sums=(
     'ac749d7117accb0a8032cbdb331d3dee2f774a98cf502365ab86c514cceadf0a'
     '3856760ba63f0606ccb11f58e19118ac699514bd78ed6fca18e7f848206f104f'
     'a0874bb7bb6453f1b1a87132e5c0024d1bd10f30cac5e86fbb295bea41ebc79c'
+    '7000056987840927c3da85a455bfb2f08ebff314b05e97d9c3ebe8c5c73cc343'
     '51f3ed8a757e5653c186dc26c44b0a96cc327918561f3e51db87af98d074ac7d'
     'd1c942bb46110fb92a13b90aa067d0162c869328e97abdcfb6f42dad73ae0349'
     'e594356e6d37fca26b859306425264d57ad2c104a31db3fb5d19581c771de762'
@@ -94,6 +100,14 @@ package() {
     # this touchpad.  Shipped as a package file so nothing has to be run by hand.
     install -Dm644 99-xiaomi-book-cover-internal.rules \
         "$pkgdir/usr/lib/udev/rules.d/99-xiaomi-book-cover-internal.rules"
+
+    # libinput's touchpad jitter hysteresis is driven by the kernel fuzz of
+    # the ABS axes.  This PTP reports no fuzz (and has no pressure/size axes),
+    # so give it a small one; see the file's comment for the values and the
+    # tuning knob.  libinput's 90-libinput-fuzz-override rule imports it into
+    # LIBINPUT_FUZZ_* and zeroes the kernel value, so libinput applies it.
+    install -Dm644 99-xiaomi-book-touchpad-fuzz.hwdb \
+        "$pkgdir/usr/lib/udev/hwdb.d/99-xiaomi-book-touchpad-fuzz.hwdb"
 
     # GRUB: must stay executable, grub-mkconfig runs the scripts in /etc/grub.d
     install -Dm755 09_xiaomi_book_dtb "$pkgdir/etc/grub.d/09_xiaomi_book_dtb"

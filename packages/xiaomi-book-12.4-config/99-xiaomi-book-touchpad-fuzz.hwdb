@@ -1,0 +1,28 @@
+# Xiaomi Book S 12.4 (sc8180x): SINO WEALTH 2717:5032 cover touchpad.
+#
+# The touchpad is a Windows-Precision-style PTP: it reports ABS_MT_POSITION_X/Y
+# but no pressure, touch-major/minor or width axes (see its HID report
+# descriptor).  libinput therefore cannot use pressure/size based palm or
+# thumb detection, and at rest the reported position still jitters by a few
+# units -- the pointer drifts while the finger is not moving.
+#
+# libinput has a built-in hysteresis for exactly this: it uses the kernel
+# fuzz value of the absolute axes as the deadzone (see
+# https://wayland.freedesktop.org/libinput/doc/latest/touchpad-jitter.html).
+# The device reports no fuzz, so set one here.  8 units is ~0.24 mm: the HID
+# descriptor's 3455 counts over 409 * 0.01 inch (104 mm) gives ~33 units/mm.
+# If the pointer still drifts, raise it to 12 or 16; if slow precise movement
+# starts to feel sticky, lower it.
+#
+# libinput's 90-libinput-fuzz-override.rules copies this value into the
+# LIBINPUT_FUZZ_* udev properties and then zeroes the kernel fuzz, so
+# libinput -- not the kernel -- applies the hysteresis.  Re-login after
+# installing: libinput reads the properties when it opens the device.
+#
+# 00/01 are ABS_X/ABS_Y, 35/36 are ABS_MT_POSITION_X/Y.  All four are set
+# because the touchpad exposes both the single-touch and MT axes.
+evdev:name:SINO WEALTH USB Composite Device Touchpad:dmi:*:svnTIMI:pnXiaomiBook12.4:*
+ EVDEV_ABS_00=:::8
+ EVDEV_ABS_01=:::8
+ EVDEV_ABS_35=:::8
+ EVDEV_ABS_36=:::8
