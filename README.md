@@ -385,19 +385,18 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
 * **屏幕自动旋转还有一个 GNOME 侧的坑**：mutter 在登录时可能不去认领加速度计
   （mutter#4931），表现为 `HasAccelerometer=true` 但屏幕永不旋转。这属于用户会话
   配置，仓库不接管。
-* **USB-C 的 HDMI/DP 输出（7.2-15 测试中）**。7.2-15 起改用 SC8180X 的标准
+* **USB-C 的 HDMI/DP 输出（7.2-16 测试中）**。7.2-16 起改成 SC8180X 的标准
   altmode 路径：connector graph 把 QMP combo PHY 和 SBU mux 接到
-  `pmic_glink_altmode`，`xiaomi_usbc_dp` 只补发 AOP 缺失的 DP transition。
-  QMP 保持默认的 USB3+DP 模式（2 lane DP + USB3），所以扩展坞的 USB3 不再
-  掉到 USB2。插 dock 开机/热插、拔 Type-C、睡醒是这次测试重点。
-  如果 `card0-DP-1` 仍 `disconnected`、`dmesg` 里 `sink probe` 仍是 `-110`，
-  先确认显示器输入源，再试反向：
-  ```sh
-  sudo modprobe -r xiaomi_usbc_dp
-  sudo modprobe xiaomi_usbc_dp orientation_override=2
-  ```
-  （`orientation_override` 是调试参数，0/UCSI 默认。`pin_assignment` 默认 D。）
-  旧的封档记录保留在下面。
+  `pmic_glink_altmode`，`xiaomi_usbc_dp` 只在 AOP 缺失 DP 通知时补一次
+  attach/detach。QMP 保持默认 USB3+DP（2 lane），扩展坞的 USB3 不再掉 USB2。
+  HPD 走 msm DP bridge；helper 在报 attach 前强制重跑一次 DP PHY/AUX init。
+  2026-10-25 实测：HPD、SBU GPIO、AOP `SET_NEW_CAM` 都能过，但 AUX/DPCD
+  仍 `-110`，`card0-DP-1` 一直 `disconnected`。剩余重点在 dock/显示器/线
+  或 PMIC 侧 SS 通道；**在 AUX 通过前不要拿它做日常外接屏**。
+  如果方便，用 USB-C→HDMI 小头直插笔记本、或把同一套 dock/显示器接 Windows
+  确认 HDMI 是否还能亮，这是区分主机与坞/线的最快方法。调试参数：
+  `orientation_override`（0=UCSI、1=normal、2=reverse）和 `pin_assignment`
+  （默认 D）。
 * **USB-C 的 HDMI/DP 输出曾经不可用**：Windows 下正常，Linux 下 `card0-DP-1`
   会出现但一直 `disconnected`（扩展坞的 Billboard 接口也是同一个原因）。SC8180X
   的 PD/alt-mode 由 AOP 固件管，Linux 的 AOP GLINK UCSI 代理不支持 alt mode；
