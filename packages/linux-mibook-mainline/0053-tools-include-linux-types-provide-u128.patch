@@ -1,0 +1,34 @@
+From b25ca2f6458c40fe623273b2d19fc057a8cc9a1c Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sat, 24 Oct 2026 22:48:24 +0800
+Subject: [PATCH 4/6] tools: include: linux/types.h: provide __s128/__u128
+
+---
+ tools/include/linux/types.h | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/tools/include/linux/types.h b/tools/include/linux/types.h
+index d41f8a261..0741386db 100644
+--- a/tools/include/linux/types.h
++++ b/tools/include/linux/types.h
+@@ -13,6 +13,17 @@
+ #include <asm/types.h>
+ #include <asm/posix_types.h>
+ 
++/*
++ * The arm64 UAPI headers use __u128 for the SVE register file.  Host
++ * linux-api-headers can be newer than this tree, so provide the same
++ * typedef the kernel UAPI has instead of relying on the host linux/types.h
++ * (which is shadowed by this file).
++ */
++#ifdef __SIZEOF_INT128__
++typedef signed __int128 __s128 __attribute__((aligned(16)));
++typedef unsigned __int128 __u128 __attribute__((aligned(16)));
++#endif
++
+ struct page;
+ struct kmem_cache;
+ 
+-- 
+2.56.0
+

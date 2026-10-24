@@ -1,0 +1,82 @@
+From e6480eaf82ccbf8ac3a4557403460cd86647a984 Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sat, 24 Oct 2026 21:58:57 +0800
+Subject: [PATCH 1/6] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable USB-C
+ DP0
+
+Enable the primary Type-C port DisplayPort output and keep the standard
+pmic_glink_altmode wiring: the connector graph already links the QMP
+combo PHY and the SBU mux, so no extra mode-switch/orientation-switch
+phandle lists are needed.
+
+Add qcom,no-pan-notifications and the xiaomi-usbc-dp glue node.  The
+AOP sends UCSI connector notifications on the SC8180X USBC_NOTIFY
+indication instead of the packed PAN word, so the glue driver reports
+the DP transition itself.
+---
+ .../dts/qcom/sc8180x-xiaomi-book-12.4.dts     | 38 +++++++++++++++++++
+ 1 file changed, 38 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+index 51b3ee50b..25e30c5a8 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -284,6 +284,15 @@ backlight: backlight {
+ 
+ 	pmic-glink {
+ 		compatible = "qcom,sc8180x-pmic-glink", "qcom,pmic-glink";
++		/*
++		 * The AOP sends UCSI connector notifications on the SC8180X
++		 * USBC_NOTIFY indication, not the packed PAN word that
++		 * pmic_glink_altmode expects.  The Xiaomi glue driver injects
++		 * the DP transitions; stop the altmode driver from parsing the
++		 * UCSI notification as a PAN word and forcing the mux to safe
++		 * mode.
++		 */
++		qcom,no-pan-notifications;
+ 
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+@@ -362,6 +371,17 @@ pmic_glink_con1_sbu: endpoint {
+ 		};
+ 	};
+ 
++	/*
++	 * The AOP never sends the packed SC8180X PAN notification, so the
++	 * standard pmic_glink_altmode path never sees the DP transition.
++	 * This glue driver translates the typec partner attach/detach into
++	 * the DP altmode transition, leaving the mux/HPD work to the
++	 * standard drivers.
++	 */
++	xiaomi-usbc-dp {
++		compatible = "xiaomi,book-12.4-usbc-dp";
++	};
++
+ 	lcdb_dummy: regulator-lcdb-dummy {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "lcdb_dummy";
+@@ -1676,3 +1696,21 @@ ramoops@a0500000 {
+ 		ecc-size = <16>;
+ 	};
+ };
++
++/*
++ * Enable the primary Type-C port's DisplayPort output.  The dock enumerates
++ * on usb_prim (a600000 / QMP 88e8000), which is wired to mdss_dp0.  Two lanes
++ * match the USB3 + DP pin assignment D used by the standard altmode path.
++ */
++&mdss_dp0 {
++	status = "okay";
++};
++
++&mdss_dp0_out {
++	data-lanes = <0 1>;
++	remote-endpoint = <&usb_prim_qmpphy_dp_in>;
++};
++
++&usb_prim_qmpphy_dp_in {
++	remote-endpoint = <&mdss_dp0_out>;
++};
+-- 
+2.56.0
+

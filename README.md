@@ -228,7 +228,7 @@ udevadm info /sys/class/input/event4 | grep INTEGRATION   # 应为 internal
 
 | 包 | 内容 |
 |---|---|
-| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.2.tar.xz` + 本目录里 49 个补丁文件（`git format-patch` 的产物）。不带 linux-surface 栈、不带 parked 的 IRIS/VPU 代码。 |
+| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.2.tar.xz` + 本目录里 54 个补丁文件（`git format-patch` 的产物）。不带 linux-surface 栈、不带 parked 的 IRIS/VPU 代码。 |
 | **`ra9530-dkms`** | RA9530 磁吸笔充电器驱动（DKMS，`arch=any`）。装完由 DKMS 为当前内核构建；只装驱动源码，**不改动 `/boot`** —— 设备树节点由内核包的 DTS 提供。 |
 | **`panel-himax-hx83121a-dkms`** | Himax HX83121A 面板驱动（DKMS，`arch=any`）。**可选**：内核包自带的那份仍会装上并生效，装本包只是为了改 DSC/时序**不用重编内核**。 |
 | **`xiaomi-book-12.4-firmware`** | 厂商固件：ADSP / CDSP / SLPI / MPSS(no-modem) / GPU-zap / WLAN / venus / Adreno 680，外加 `*.jsn` 加载器元数据；**以及把固件放进 initramfs 的 mkinitcpio hook**。这些固件**不在 `linux-firmware` 里**，是从本机 Windows 分区提取的。 |
@@ -385,7 +385,20 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
 * **屏幕自动旋转还有一个 GNOME 侧的坑**：mutter 在登录时可能不去认领加速度计
   （mutter#4931），表现为 `HasAccelerometer=true` 但屏幕永不旋转。这属于用户会话
   配置，仓库不接管。
-* **USB-C 的 HDMI/DP 输出暂时不可用**：Windows 下正常，Linux 下 `card0-DP-1`
+* **USB-C 的 HDMI/DP 输出（7.2-15 测试中）**。7.2-15 起改用 SC8180X 的标准
+  altmode 路径：connector graph 把 QMP combo PHY 和 SBU mux 接到
+  `pmic_glink_altmode`，`xiaomi_usbc_dp` 只补发 AOP 缺失的 DP transition。
+  QMP 保持默认的 USB3+DP 模式（2 lane DP + USB3），所以扩展坞的 USB3 不再
+  掉到 USB2。插 dock 开机/热插、拔 Type-C、睡醒是这次测试重点。
+  如果 `card0-DP-1` 仍 `disconnected`、`dmesg` 里 `sink probe` 仍是 `-110`，
+  先确认显示器输入源，再试反向：
+  ```sh
+  sudo modprobe -r xiaomi_usbc_dp
+  sudo modprobe xiaomi_usbc_dp orientation_override=2
+  ```
+  （`orientation_override` 是调试参数，0/UCSI 默认。`pin_assignment` 默认 D。）
+  旧的封档记录保留在下面。
+* **USB-C 的 HDMI/DP 输出曾经不可用**：Windows 下正常，Linux 下 `card0-DP-1`
   会出现但一直 `disconnected`（扩展坞的 Billboard 接口也是同一个原因）。SC8180X
   的 PD/alt-mode 由 AOP 固件管，Linux 的 AOP GLINK UCSI 代理不支持 alt mode；
   完整定位与后续逆向方向见 AGENTS §7 的「USB-C 的 DisplayPort/HDMI」条目。

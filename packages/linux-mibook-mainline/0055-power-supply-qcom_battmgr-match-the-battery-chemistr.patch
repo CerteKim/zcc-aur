@@ -1,0 +1,37 @@
+From 0452cf696ae73fadf68fcf495c87bca2a47ac9da Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sat, 24 Oct 2026 22:48:25 +0800
+Subject: [PATCH 6/6] power: supply: qcom_battmgr: match the battery chemistry
+ case-insensitively
+
+---
+ drivers/power/supply/qcom_battmgr.c | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+index 490137a23..da6305ca1 100644
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -1237,11 +1237,15 @@ static void qcom_battmgr_sc8280xp_strcpy(char *dest, const char *src)
+ 
+ static unsigned int qcom_battmgr_sc8280xp_parse_technology(const char *chemistry)
+ {
+-	if ((!strncmp(chemistry, "LIO", BATTMGR_CHEMISTRY_LEN)) ||
+-	    (!strncmp(chemistry, "OOI", BATTMGR_CHEMISTRY_LEN)))
++	/*
++	 * The chemistry is a fixed-width four-byte field without a NUL
++	 * terminator, so only the first three characters are significant.
++	 * Some firmware versions use mixed case, e.g. "Lion".
++	 */
++	if (!strncasecmp(chemistry, "LIO", 3) ||
++	    !strncasecmp(chemistry, "OOI", 3))
+ 		return POWER_SUPPLY_TECHNOLOGY_LION;
+-	if (!strncmp(chemistry, "LIP", BATTMGR_CHEMISTRY_LEN) ||
+-	    !strncmp(chemistry, "LiP", BATTMGR_CHEMISTRY_LEN))
++	if (!strncasecmp(chemistry, "LIP", 3))
+ 		return POWER_SUPPLY_TECHNOLOGY_LIPO;
+ 
+ 	pr_err("Unknown battery technology '%s'\n", chemistry);
+-- 
+2.56.0
+

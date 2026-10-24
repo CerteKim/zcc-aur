@@ -1,0 +1,44 @@
+From 9bc413bb956b357055a79367f4413d72d415720b Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sat, 24 Oct 2026 22:48:24 +0800
+Subject: [PATCH 5/6] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the
+ ramoops node
+
+---
+ .../dts/qcom/sc8180x-xiaomi-book-12.4.dts     | 20 -------------------
+ 1 file changed, 20 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+index 25e30c5a8..941f383b5 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -1677,26 +1677,6 @@ opp-670000000 {
+ 	};
+ };
+ 
+-/*
+- * Debug aid: persistent RAM for oops/panic records, so a freeze that ends in a
+- * panic still leaves the kernel log behind.  That is the only way to see how
+- * far a hanging probe got, since journald cannot flush during a bus stall
+- * (read it after the reboot with `sudo cat /sys/fs/pstore/dmesg-ramoops-0`).
+- * To make a stall produce a panic rather than just a report:
+- *   echo 1 | sudo tee /proc/sys/kernel/panic_on_rcu_stall
+- */
+-&reserved_memory {
+-	ramoops@a0500000 {
+-		compatible = "ramoops";
+-		reg = <0x0 0xa0500000 0x0 0x100000>;
+-		record-size = <0x40000>;
+-		console-size = <0x40000>;
+-		ftrace-size = <0x40000>;
+-		pmsg-size = <0x20000>;
+-		ecc-size = <16>;
+-	};
+-};
+-
+ /*
+  * Enable the primary Type-C port's DisplayPort output.  The dock enumerates
+  * on usb_prim (a600000 / QMP 88e8000), which is wired to mdss_dp0.  Two lanes
+-- 
+2.56.0
+

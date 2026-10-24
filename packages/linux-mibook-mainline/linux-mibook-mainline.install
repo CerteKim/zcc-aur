@@ -20,6 +20,7 @@ NOTE
 
 post_install() {
     grub_note
+    systemctl restart systemd-modules-load.service 2>/dev/null || true
 }
 
 post_upgrade() {
@@ -27,9 +28,11 @@ post_upgrade() {
         echo "WARNING: /boot appears to be a separate partition but is not mounted."
     fi
     grub_note
+    systemctl restart systemd-modules-load.service 2>/dev/null || true
 }
 
 post_remove() {
+    systemctl restart systemd-modules-load.service 2>/dev/null || true
     # The package's own name: the preset builds
     # /boot/initramfs-linux-mibook-mainline.img and declares a 'fallback'
     # preset without a fallback_image, so mkinitcpio skips the second image.

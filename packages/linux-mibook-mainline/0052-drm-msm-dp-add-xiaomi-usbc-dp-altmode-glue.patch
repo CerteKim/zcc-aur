@@ -1,0 +1,327 @@
+From d753289a087306e13a58e63f5b5c635dca4d3a64 Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sat, 24 Oct 2026 22:48:14 +0800
+Subject: [PATCH 3/6] drm/msm/dp: add xiaomi_usbc_dp altmode glue
+
+Add a small platform driver that watches the typec port and reports the
+USB-C DP attach/detach transition that the SC8180X AOP omits.  The actual
+work stays on the standard paths: pmic_glink_altmode programs the SBU mux
+and the QMP orientation switch, and drm_aux_hpd_bridge_notify drives the
+msm DP HPD handling.
+
+This replaces the old mux-poking helper: no direct QMP/SBU writes, no
+DPCD polling, no connector status pokes and no altmode unbind.
+---
+ drivers/gpu/drm/msm/Kconfig             |  10 +
+ drivers/gpu/drm/msm/Makefile            |   1 +
+ drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c | 265 ++++++++++++++++++++++++
+ 3 files changed, 276 insertions(+)
+ create mode 100644 drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c
+
+diff --git a/drivers/gpu/drm/msm/Kconfig b/drivers/gpu/drm/msm/Kconfig
+index 250246f81..670a2b41a 100644
+--- a/drivers/gpu/drm/msm/Kconfig
++++ b/drivers/gpu/drm/msm/Kconfig
+@@ -126,6 +126,16 @@ config DRM_MSM_DP
+ 	  display support is enabled through this config option. It can
+ 	  be primary or secondary display on device.
+ 
++config XIAOMI_USBC_DP
++	tristate "Xiaomi Book S 12.4 USB-C DP altmode glue"
++	depends on DRM_MSM_DP && TYPEC && QCOM_PMIC_GLINK
++	default m
++	help
++	  Report the missing USB-C DisplayPort altmode transitions on the
++	  Xiaomi Book S 12.4 (SC8180X).  The AOP never sends the packed PAN
++	  notification, so this driver translates the typec partner
++	  attach/detach into the standard pmic_glink_altmode transition.
++
+ config DRM_MSM_DSI
+ 	bool "Enable DSI support in MSM DRM driver"
+ 	depends on DRM_MSM
+diff --git a/drivers/gpu/drm/msm/Makefile b/drivers/gpu/drm/msm/Makefile
+index d0c3a4c67..2715769a1 100644
+--- a/drivers/gpu/drm/msm/Makefile
++++ b/drivers/gpu/drm/msm/Makefile
+@@ -166,6 +166,7 @@ msm-y += $(adreno-y)
+ msm-$(CONFIG_DRM_MSM_KMS) += $(msm-display-y)
+ 
+ obj-$(CONFIG_DRM_MSM)	+= msm.o
++obj-$(CONFIG_XIAOMI_USBC_DP)	+= dp/xiaomi_usbc_dp.o
+ 
+ ifeq (y,$(CONFIG_DRM_MSM_VALIDATE_XML))
+ 	headergen-opts += --validate
+diff --git a/drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c b/drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c
+new file mode 100644
+index 000000000..28dca38ba
+--- /dev/null
++++ b/drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c
+@@ -0,0 +1,265 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * xiaomi_usbc_dp - report the missing USB-C DP altmode transitions
++ *
++ * The SC8180X AOP on the Xiaomi Book S 12.4 reports UCSI connector changes
++ * but never sends the packed USBC_SC8180X_NOTIFY_IND (0x13) altmode
++ * notification that pmic_glink_altmode expects.  The standard typec
++ * mux/switch and DRM HPD machinery is otherwise wired up correctly: the
++ * connector graph links the QMP combo PHY and the SBU mux, and the QMP
++ * defaults to the USB3+DP mode used by the two-lane DP0 link.
++ *
++ * This driver only translates the typec partner attach/detach into the DP
++ * altmode transition that the firmware omitted.  It does not touch the QMP or
++ * SBU muxes directly, does not program the DP controller and does not unbind
++ * pmic_glink_altmode.  The mux switch, HPD notification and link training all
++ * stay on their standard paths.
++ */
++#include <linux/device.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/slab.h>
++#include <linux/suspend.h>
++#include <linux/usb/typec.h>
++#include <linux/usb/typec_dp.h>
++#include <linux/workqueue.h>
++
++#include <linux/soc/qcom/pmic_glink_altmode.h>
++
++/*
++ * The typec core does not export a port lookup helper.  struct typec_port
++ * starts with the port id followed by the embedded struct device, so this
++ * minimal view is enough to recover the port pointer from the class device.
++ */
++struct typec_port_view {
++	unsigned int id;
++	struct device dev;
++};
++
++struct xiaomi_usbc_dp {
++	struct device *altmode;
++	struct device *ucsi;
++	struct device *port_dev;
++	struct typec_port *port;
++
++	struct delayed_work work;
++	struct notifier_block pm_nb;
++
++	enum typec_orientation orientation;
++	bool connected;
++	bool stopping;
++};
++
++/*
++ * 0 = use the orientation reported by UCSI, 1 = force normal, 2 = force
++ * reverse.  Kept as a debug knob for cable/board polarity mismatches; the
++ * normal case needs no override.
++ */
++static int orientation_override;
++module_param(orientation_override, int, 0644);
++MODULE_PARM_DESC(orientation_override,
++		 "0=UCSI orientation, 1=force normal, 2=force reverse");
++
++/* DisplayPort pin assignment: 0 = A, 3 = D (two-lane DP + USB3). */
++static int pin_assignment = DP_PIN_ASSIGN_D;
++module_param(pin_assignment, int, 0644);
++MODULE_PARM_DESC(pin_assignment, "DisplayPort pin assignment (0=A, 3=D)");
++
++static enum typec_orientation xiaomi_usbc_dp_orientation(struct xiaomi_usbc_dp *x)
++{
++	enum typec_orientation orientation;
++
++	switch (orientation_override) {
++	case 1:
++		return TYPEC_ORIENTATION_NORMAL;
++	case 2:
++		return TYPEC_ORIENTATION_REVERSE;
++	default:
++		break;
++	}
++
++	orientation = typec_get_orientation(x->port);
++	if (orientation != TYPEC_ORIENTATION_NORMAL &&
++	    orientation != TYPEC_ORIENTATION_REVERSE)
++		return TYPEC_ORIENTATION_NONE;
++
++	return orientation;
++}
++
++static void xiaomi_usbc_dp_work(struct work_struct *work)
++{
++	struct xiaomi_usbc_dp *x = container_of(work, struct xiaomi_usbc_dp,
++						work.work);
++	struct device *partner;
++	enum typec_orientation orientation;
++	int ret;
++
++	if (x->stopping)
++		return;
++
++	partner = device_find_child_by_name(x->port_dev, "port0-partner");
++	if (partner) {
++		put_device(partner);
++
++		orientation = xiaomi_usbc_dp_orientation(x);
++		if (orientation == TYPEC_ORIENTATION_NONE)
++			goto resched;
++
++		if (!x->connected || orientation != x->orientation) {
++			ret = pmic_glink_altmode_report_dp(x->altmode, 0,
++							   orientation,
++							   pin_assignment, true);
++			if (ret == -ENODEV || ret == -EAGAIN)
++				goto resched;
++			if (ret) {
++				dev_warn_ratelimited(x->port_dev,
++						     "failed to report DP attach: %d\n",
++						     ret);
++				goto resched;
++			}
++
++			x->connected = true;
++			x->orientation = orientation;
++			dev_info(x->port_dev,
++				 "DP altmode %s (orientation %s, pin assignment %d)\n",
++				 "connected",
++				 orientation == TYPEC_ORIENTATION_REVERSE ?
++				 "reverse" : "normal",
++				 pin_assignment);
++		}
++	} else if (x->connected) {
++		ret = pmic_glink_altmode_report_dp(x->altmode, 0, x->orientation,
++						   pin_assignment, false);
++		if (ret && ret != -ENODEV)
++			dev_warn(x->port_dev, "failed to report DP detach: %d\n",
++				 ret);
++
++		x->connected = false;
++		dev_info(x->port_dev, "DP altmode disconnected\n");
++	}
++
++resched:
++	if (!x->stopping)
++		schedule_delayed_work(&x->work, msecs_to_jiffies(1000));
++}
++
++static int xiaomi_usbc_dp_pm_notify(struct notifier_block *nb,
++				    unsigned long action, void *data)
++{
++	struct xiaomi_usbc_dp *x = container_of(nb, struct xiaomi_usbc_dp,
++						pm_nb);
++
++	switch (action) {
++	case PM_SUSPEND_PREPARE:
++		x->stopping = true;
++		cancel_delayed_work_sync(&x->work);
++		break;
++	case PM_POST_SUSPEND:
++		x->stopping = false;
++		schedule_delayed_work(&x->work, msecs_to_jiffies(2000));
++		break;
++	default:
++		break;
++	}
++
++	return NOTIFY_DONE;
++}
++
++static int xiaomi_usbc_dp_probe(struct platform_device *pdev)
++{
++	struct xiaomi_usbc_dp *x;
++	struct device *pmic_glink;
++	int ret;
++
++	x = devm_kzalloc(&pdev->dev, sizeof(*x), GFP_KERNEL);
++	if (!x)
++		return -ENOMEM;
++
++	if (pin_assignment < 0 || pin_assignment > DP_PIN_ASSIGN_F)
++		pin_assignment = DP_PIN_ASSIGN_D;
++
++	pmic_glink = bus_find_device_by_name(&platform_bus_type, NULL,
++					     "pmic-glink");
++	if (!pmic_glink)
++		return -EPROBE_DEFER;
++
++	x->altmode = device_find_child_by_name(pmic_glink,
++					       "pmic_glink.altmode.0");
++	x->ucsi = device_find_child_by_name(pmic_glink,
++					    "pmic_glink.ucsi.0");
++	put_device(pmic_glink);
++
++	if (!x->altmode || !x->ucsi) {
++		ret = -EPROBE_DEFER;
++		goto err_put;
++	}
++
++	x->port_dev = device_find_child_by_name(x->ucsi, "port0");
++	if (!x->port_dev) {
++		ret = -EPROBE_DEFER;
++		goto err_put;
++	}
++
++	x->port = (struct typec_port *)container_of(x->port_dev,
++						    struct typec_port_view, dev);
++	x->orientation = TYPEC_ORIENTATION_NONE;
++
++	INIT_DELAYED_WORK(&x->work, xiaomi_usbc_dp_work);
++	x->pm_nb.notifier_call = xiaomi_usbc_dp_pm_notify;
++	ret = register_pm_notifier(&x->pm_nb);
++	if (ret)
++		goto err_put_port;
++
++	platform_set_drvdata(pdev, x);
++	schedule_delayed_work(&x->work, msecs_to_jiffies(2000));
++
++	dev_info(&pdev->dev, "watching %s for USB-C DP altmode transitions\n",
++		 dev_name(x->port_dev));
++	return 0;
++
++err_put_port:
++	put_device(x->port_dev);
++err_put:
++	if (x->ucsi)
++		put_device(x->ucsi);
++	if (x->altmode)
++		put_device(x->altmode);
++	return ret;
++}
++
++static void xiaomi_usbc_dp_remove(struct platform_device *pdev)
++{
++	struct xiaomi_usbc_dp *x = platform_get_drvdata(pdev);
++
++	x->stopping = true;
++	cancel_delayed_work_sync(&x->work);
++	unregister_pm_notifier(&x->pm_nb);
++
++	if (x->connected)
++		pmic_glink_altmode_report_dp(x->altmode, 0, x->orientation,
++					     pin_assignment, false);
++
++	put_device(x->port_dev);
++	put_device(x->ucsi);
++	put_device(x->altmode);
++}
++
++static const struct of_device_id xiaomi_usbc_dp_of_match[] = {
++	{ .compatible = "xiaomi,book-12.4-usbc-dp" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, xiaomi_usbc_dp_of_match);
++
++static struct platform_driver xiaomi_usbc_dp_driver = {
++	.driver = {
++		.name = "xiaomi-usbc-dp",
++		.of_match_table = xiaomi_usbc_dp_of_match,
++	},
++	.probe = xiaomi_usbc_dp_probe,
++	.remove = xiaomi_usbc_dp_remove,
++};
++module_platform_driver(xiaomi_usbc_dp_driver);
++
++MODULE_DESCRIPTION("Xiaomi Book S 12.4 USB-C DP altmode glue");
++MODULE_LICENSE("GPL");
+-- 
+2.56.0
+

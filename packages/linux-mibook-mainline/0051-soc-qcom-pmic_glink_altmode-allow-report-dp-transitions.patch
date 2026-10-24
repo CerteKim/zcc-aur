@@ -1,0 +1,164 @@
+From 3020585e3d4fd0db14adf59e24885506cf14c8d9 Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sat, 24 Oct 2026 22:48:14 +0800
+Subject: [PATCH 2/6] soc: qcom: pmic_glink_altmode: allow board glue to report
+ DP transitions
+
+The SC8180X firmware on the Xiaomi Book S 12.4 sends UCSI connector
+notifications on the shared USBC_NOTIFY indication, but never the packed
+PAN word that this driver parses.  Add a small exported helper that feeds
+a DP attach/detach transition through the existing altmode worker, so
+board glue can supply the missing event without touching the typec mux,
+the SBU switch or the DRM HPD bridge directly.
+
+Also add qcom,no-pan-notifications: when present, ignore the SC8180X
+USBC_NOTIFY indication, which carries a UCSI bitmap on this firmware and
+must not be interpreted as a PAN payload.
+---
+ drivers/soc/qcom/pmic_glink_altmode.c       | 62 ++++++++++++++++++++-
+ include/linux/soc/qcom/pmic_glink_altmode.h | 17 ++++++
+ 2 files changed, 77 insertions(+), 2 deletions(-)
+ create mode 100644 include/linux/soc/qcom/pmic_glink_altmode.h
+
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+index 619bad2c2..20a187b5d 100644
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -22,6 +22,7 @@
+ #include <linux/usb/typec_tbt.h>
+ 
+ #include <linux/soc/qcom/pmic_glink.h>
++#include <linux/soc/qcom/pmic_glink_altmode.h>
+ 
+ #define PMIC_GLINK_MAX_PORTS	3
+ 
+@@ -120,6 +121,7 @@ struct pmic_glink_altmode_port {
+ 	u8 hpd_state;
+ 	u8 hpd_irq;
+ 	u8 mux_ctrl;
++	bool synthetic;
+ };
+ 
+ #define work_to_altmode(w) container_of((w), struct pmic_glink_altmode, enable_work)
+@@ -128,6 +130,7 @@ struct pmic_glink_altmode {
+ 	struct device *dev;
+ 
+ 	unsigned int owner_id;
++	bool no_pan;
+ 
+ 	/* To synchronize WRITE_REQ acks */
+ 	struct mutex lock;
+@@ -350,6 +353,9 @@ static void pmic_glink_altmode_worker(struct work_struct *work)
+ 	struct pmic_glink_altmode_port *alt_port = work_to_altmode_port(work);
+ 	struct pmic_glink_altmode *altmode = alt_port->altmode;
+ 	enum drm_connector_status conn_status;
++	bool synthetic = alt_port->synthetic;
++
++	alt_port->synthetic = false;
+ 
+ 	typec_switch_set(alt_port->typec_switch, alt_port->orientation);
+ 
+@@ -389,8 +395,56 @@ static void pmic_glink_altmode_worker(struct work_struct *work)
+ 		pmic_glink_altmode_safe(altmode, alt_port);
+ 	}
+ 
+-	pmic_glink_altmode_request(altmode, ALTMODE_PAN_ACK, alt_port->index);
++	if (!synthetic)
++		pmic_glink_altmode_request(altmode, ALTMODE_PAN_ACK,
++					   alt_port->index);
++}
++
++/**
++ * pmic_glink_altmode_report_dp() - report a DP altmode transition
++ * @dev: the pmic_glink.altmode auxiliary device
++ * @port: connector index
++ * @orientation: cable orientation
++ * @pin_assignment: DisplayPort pin assignment (0 = A, 3 = D)
++ * @connected: true to route DP and raise HPD, false to leave safe mode
++ *
++ * Some SC8180X firmware never sends the packed PAN notification that the
++ * PMIC GLINK altmode interface defines, even though the typec connector and
++ * the display controller are wired for DP altmode.  Board glue can use this
++ * helper to feed the missing transition through the normal altmode worker:
++ * the worker still owns the typec mux/switch programming and the DRM HPD
++ * notification.
++ *
++ * Return: 0 on success, -ENODEV if the port is not available.
++ */
++int pmic_glink_altmode_report_dp(struct device *dev, unsigned int port,
++				 enum typec_orientation orientation,
++				 unsigned int pin_assignment, bool connected)
++{
++	struct pmic_glink_altmode *altmode = dev_get_drvdata(dev);
++	struct pmic_glink_altmode_port *alt_port;
++
++	if (!altmode || port >= ARRAY_SIZE(altmode->ports))
++		return -EINVAL;
++
++	alt_port = &altmode->ports[port];
++	if (!alt_port->altmode)
++		return -ENODEV;
++
++	alt_port->orientation = orientation;
++	alt_port->svid = USB_TYPEC_DP_SID;
++	alt_port->mode = pin_assignment;
++	alt_port->hpd_state = connected;
++	alt_port->hpd_irq = false;
++	alt_port->mux_ctrl = connected ? MUX_CTRL_STATE_USB3_DP :
++					MUX_CTRL_STATE_NO_CONN;
++	alt_port->synthetic = true;
++
++	queue_work(system_freezable_wq, &alt_port->work);
++
++	return 0;
+ }
++EXPORT_SYMBOL_GPL(pmic_glink_altmode_report_dp);
+ 
+ static enum typec_orientation pmic_glink_altmode_orientation(unsigned int orientation)
+ {
+@@ -522,7 +576,8 @@ static void pmic_glink_altmode_callback(const void *data, size_t len, void *priv
+ 		pmic_glink_altmode_sc8280xp_notify(altmode, svid, data, len);
+ 		break;
+ 	case USBC_SC8180X_NOTIFY_IND:
+-		pmic_glink_altmode_sc8180xp_notify(altmode, data, len);
++		if (!altmode->no_pan)
++			pmic_glink_altmode_sc8180xp_notify(altmode, data, len);
+ 		break;
+ 	}
+ }
+@@ -581,6 +636,9 @@ static int pmic_glink_altmode_probe(struct auxiliary_device *adev,
+ 		return -ENOMEM;
+ 
+ 	altmode->dev = dev;
++	altmode->no_pan = device_property_read_bool(dev->parent,
++						    "qcom,no-pan-notifications");
++	auxiliary_set_drvdata(adev, altmode);
+ 
+ 	match = of_match_device(pmic_glink_altmode_of_quirks, dev->parent);
+ 	if (match)
+diff --git a/include/linux/soc/qcom/pmic_glink_altmode.h b/include/linux/soc/qcom/pmic_glink_altmode.h
+new file mode 100644
+index 000000000..a9332f119
+--- /dev/null
++++ b/include/linux/soc/qcom/pmic_glink_altmode.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Qualcomm PMIC GLINK altmode helpers
++ */
++
++#ifndef __LINUX_SOC_QCOM_PMIC_GLINK_ALTMODE_H
++#define __LINUX_SOC_QCOM_PMIC_GLINK_ALTMODE_H
++
++#include <linux/device.h>
++#include <linux/types.h>
++#include <linux/usb/typec.h>
++
++int pmic_glink_altmode_report_dp(struct device *dev, unsigned int port,
++				 enum typec_orientation orientation,
++				 unsigned int pin_assignment, bool connected);
++
++#endif /* __LINUX_SOC_QCOM_PMIC_GLINK_ALTMODE_H */
+-- 
+2.56.0
+

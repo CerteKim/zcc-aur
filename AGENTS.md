@@ -42,7 +42,7 @@ packages/<pkgname>/       每个包一个目录，makepkg 在这里跑
   PKGBUILD
   *.patch                 iio-sensor-proxy-ssc / rmtfs / linux-mibook-mainline
   *.install               pacman 钩子（提示、DKMS 重建、disable 单元）
-  0001..0049-*.patch      linux-mibook-mainline 的补丁集（平铺）
+  0001..0055-*.patch      linux-mibook-mainline 的补丁集（平铺）
   base.config             linux-mibook-mainline：ALARM bring-up 配置
   xiaomi-only.config      在其上的精简片段（含两个不能删的选项，见 §5）
 scripts/
@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.2.tar.xz`，delta 是平铺的 49 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.2.tar.xz`，delta 是平铺的 55 个补丁，
   它们是分支 `xiaomi-mainline-7.2`（基线 `upstream-v7.2`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -147,6 +147,9 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 | 0036 | `pinctrl: qcom: sc8180x` 标记坏掉的 PDC 双边沿 errata。 |
 | 0049 | `soundwire: qcom: reset the link when the clock-stop handshake fails`。两颗 WSA881x 功放由**自己的** runtime PM 在 3 秒 autosuspend 时拉高 `SD_N` 断电，而 WCD9340 里的 SoundWire master 也在同一个 3 秒点做 clock-stop 握手；顺序不利时广播读 `SDW_SCP_STAT` 拿不到 ack（`-EIO`），`swrm_runtime_suspend()` 把错误返回，`dev->power.runtime_error` 就此锁死 —— 之后每次开 PCM 都死在 `ASoC error (-22): at snd_soc_pcm_component_pm_runtime_get()`，重启 PipeWire 无效，只能重启机器（`wcd934x-soundwire.6.auto` 的 `power/runtime_status` 停在 `error`，两颗功放 `UNATTACHED`）。现在握手失败只 warn + 标记 `link_reset_required`，下一次 resume 走既有的 SW_RESET + 重新枚举路径把功放接回来；resume 时 `sdw_bus_exit_clk_stop()` 失败也回退到同一路径。**通用缺陷，值得发上游**。 |
 | 0048 | `arm64: dts: qcom: sc8180x: describe the remaining apps_smmu context interrupts`。厂商 IORT（与固件自带 DT 的前 106 条逐条一致）记了 128 个 context 中断，而 `sc8180x.dtsi` 只写了前 106 个；EL1 下 QHEE 把 SMMU 模拟成 106 个 context bank 所以够用，**EL2（slbounce）下真实硬件 IDR1 报 127**，`arm_smmu_device_probe()` 直接拒绝 → 所有带 `iommus` 的设备永久 defer。补上缺的 21 个（`GIC_SPI 776..796`），EL1 由 arm-smmu 截断到 106 不受影响；EL2 overlay 那份**伪造**的 128 条表（把 context-fault 处理器注册到不属于任何 context bank 的 SPI 上）随之删掉。**通用缺陷，值得发上游**。 |
+| 0053 | `tools: include: linux/types.h: provide __s128/__u128`。宿主 linux-api-headers 7.3 的 `asm/ptrace.h` 用了 `__u128`，而 tools 的 `linux/types.h` 遮蔽宿主同名头且没有这个 typedef；libbpf 的 `usdt.c` 一 include `linux/ptrace.h` 就报 `unknown type name '__u128'`，`resolve_btfids` 编不出来，`CONFIG_DEBUG_INFO_BTF=y` 的 cleanbuild 直接失败。补上内核 UAPI 同款 typedef（`__SIZEOF_INT128__` 保护）。 |
+| 0054 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the ramoops node`。DTS 的 `ramoops@a0500000` 每次启动四个 zone 都报 `uncorrectable error in header`，1 MiB 保留区只换来日志噪声；删掉节点，连带去掉只为它加的 `PSTORE_CONSOLE`/`PSTORE_RAM` 覆盖。 |
+| 0055 | `power: supply: qcom_battmgr: match the battery chemistry case-insensitively`。`battery_chemistry` 是 4 字节定宽、无 NUL 的字段；本机固件报 `"Lion"`，而驱动拿 `BATTMGR_CHEMISTRY_LEN`（4）去比全大写 `"LIO"`，所以 `technology` 一直是 `Unknown`，每次 BAT_INFO 刷新都打一条 `Unknown battery technology 'Lion'`。改成只比前 3 个有效字符并忽略大小写（`LIP`/`LiP` 两种写法随之合并）。上游后来只修了长度 4→3、没管大小写，跟进新基线时注意合并。 |
 
 ---
 
@@ -214,29 +217,50 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   `std` 与 `abl` 两种 SCM 后端对 `pas_id=12` 都是"返回成功但核不启动"。电源域、
   metadata、加载顺序、启动顺序都已实测排除；在 EBS 阶段发 `PAS_SHUTDOWN` 会挂死整机。
   要传感器就回 EL1，要 KVM 就进 EL2，二者在这台机器上互斥。
-* **USB-C 的 DisplayPort/HDMI 输出暂不可用（2026-10 封档）**。接扩展坞
-  （VIA hub + AX88179 + Billboard）时 Windows 下 HDMI 正常；Linux 下
-  `card0-DP-1` 存在但永远 `disconnected`，SBU mux 的 enable（GPIO 152）也不会拉低。
-  重新开工前先读这段：
+* **USB-C 的 DisplayPort/HDMI（2026-10 重做：标准 altmode 路径 + 缺失事件注入）**。
+  接扩展坞（VIA hub + AX88179 + Billboard）时 Windows 下 HDMI 正常。根因不是
+  QMP/SBU 不会切，而是 **AOP 不发 SC8180X 的 packed PAN 通知**：
+  `pmic_glink_altmode` 收不到 DP transition；而 0x13 上实际是 UCSI 通知位图，
+  被 altmode 误当成 PAN 会切 safe mode。现在的实现：
+  - `0050`：connector 只保留 graph endpoint（port@1→QMP、port@2→SBU）；
+    QMP 保持 `orientation-switch` + 默认 `USB3DP`（2 lane DP + USB3），
+    SBU mux 保持 `mode-switch`/`orientation-switch`；打开 DP0；给
+    `pmic-glink` 加 `qcom,no-pan-notifications`，并加 `xiaomi-usbc-dp` 节点。
+  - `0051`：`pmic_glink_altmode` 增加 `pmic_glink_altmode_report_dp()`，把
+    attach/detach 作为一次合成 transition 走**标准 worker**（typec switch/mux +
+    `drm_aux_hpd_bridge_notify`），不再直接碰 QMP/SBU；`no_pan` 时忽略 0x13，
+    避免把 UCSI 位图当 PAN。
+  - `0052`：`xiaomi_usbc_dp` 只轮询 typec partner，调用上面的 API；不读 DPCD、
+    不写 connector status、不解绑 altmode、不强制 QMP mode。
+  - `modules-load.d/xiaomi-usbc-dp.conf` 开机加载。
+  - QMP 默认 `USB3DP`，扩展坞 USB3 保持 10G；DP 走 2 lane；HPD 走 DRM
+    bridge。这是 SC8180X 参考实现（primus/flex-5g）的路径，只是补了固件
+    缺失的事件。
+  - 测试重点：插 dock 开机/热插、拔 Type-C、睡醒。`orientation_override`
+    （0=UCSI、1=normal、2=reverse）和 `pin_assignment`（默认 D）是调试参数；
+    如果 AUX 仍 `-110`，先确认 dock/显示器，再试 `orientation_override=2`。
+  - 旧的 QMP USB3-only guard、DPCD sink 轮询、altmode unbind、xHCI/NIC hack
+    全部删除；不要装回 7.2-9..14 的 helper。
+  旧的逆向结论保留（重新开工前先读）：
   - Windows 走 **PMIC 自己的 UCSI**：`qcusbcucsi8180.sys` 绑定 `ACPI\QCOM04A9`
     （HID_UCS0）；ACPI `USBC000`（`_DSM` GUID `6f8398c2-7ca4-11e4-ad36-631042b5008f`，
     func1 `OPMW` / func2 `OPMR`，`_CRS` 影子在 `0x9FF90000`，48 字节 =
     VERS/CCI/CTRL/MSGI/MSGO）把命令转给 `PMGK`（`QCOM049A`），后者经
     `\_SB.ABD` 的虚拟 I2C（地址 0x03）访问 PMIC 的 UCSI 寄存器块，`USBN`
     再把结果镜像回 `0x9FF90000` 并 `Notify(UCSI)`。`SET_NEW_CAM` 在这条路上可用。
-  - DSDT 里的 `UCS0`（`QCOM04A9`）只有端口状态（`0x9FF90040`，
+  - DSDT 的 `UCS0`（`QCOM04A9`）只有端口状态（`0x9FF90040`，
     INFO/UPDT/CCM0/DIS0/CCM1/DIS1）和 SBU mux/orientation GPIO
-    （38/58/100/152/187/188）；它的 `UPAN` 解 SC8180X PAN 打包字
+    （38/58/100/152/187/188）；`PMGK.UPAN` 解 SC8180X PAN 打包字
     （port/CC/mux/pin/HPD/IRQ，mux==2 才是 DP），与 `pmic_glink_altmode`
-    的解析逐位一致。PAN/mux/HPD 两边是同一套，**缺的只是 alt mode 入口**。
-  - Linux 的 `ucsi_glink` 走 **AOP GLINK UCSI 代理**，是另一条服务：
-    `GET_CAPABILITY` 的 `features=0`，`SET_NEW_CAM` 返回 `EOPNOTSUPP`。
-    `pmic_glink_altmode` 的 SC8180X quirk 能 ack `PAN_EN`，但 0x13 上只有
-    UCSI 通知位图（`0x80/0x100/0x10000`），没有 DP 打包字 —— 固件自己停在
-    USB3-only。
+    的解析逐位一致。
+  - Linux 的 `ucsi_glink` 走 **AOP GLINK UCSI 代理**：`GET_CAPABILITY` 的
+    `features=0`（固件错误上报），UCSI core 的 feature check 会挡住
+    `displayport.c`；但 raw `pmic_glink` client（owner 0x800b）发
+    `SET_NEW_CAM` 时 AOP 返回成功。`pmic_glink_altmode` 的 SC8180X quirk 能
+    ack `PAN_EN`，但 0x13 上只有 UCSI 通知位图（`0x80/0x100/0x10000`），
+    没有 DP 打包字 —— 固件自己停在 USB3-only。
   - **不要**改用通用 `qcom,pmic-glink`（USBC_PAN）：`PAN_EN` 会超时（-110），
-    而且会把 ADSP 的 charger PD 带崩，`qcom-battmgr` 全属性 -110。翻插头、
-    `power_role=source` 也都试过，无效。
+    而且会把 ADSP 的 charger PD 带崩，`qcom-battmgr` 全属性 -110。
   - SC8180X 的 PMIC 是 PM8150/PM8150C/PM8180/SMB2351，**没有 PM8150B**，
     所以 SM8150-HDK 那套 `pm8150b_typec` TCPM + `altmodes/displayport` +
     `CONFIG_TYPEC_DP_ALTMODE` 的 AP 驱动路线在这里用不了；Chromebook 的
@@ -244,12 +268,10 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   - `ABD`（`QCOM0427`）在 DSDT 里没有 `_CRS`，唯一的 SSDT 是 Xiaomi WMI
     `SmbiosSetting`（RPMB / `UCS0.ECC0` 查询），不含 ABD 资源 → 它是 AOP
     虚拟总线，DT 内核够不到，PMIC UCSI 只能从 AOP 侧进。
-  - 结论：要继续只能逆向 Windows 的 `qcpmicglink`/`qcusbcucsi`，看 AOP ABD 上的
-    UCSI 事务格式，在 Linux 实现对应的 AOP 客户端；之后 `SET_NEW_CAM` + 现有的
-    PAN/mux/HPD 链路应该就能收尾。ACPI 原始表、`ssdt.dsl` 和 `dump-acpi.py`
-    在本机 `~/repo/acpi-dumps/`（不入库），DP0 测试 DTB/补丁在
-    `debug/dp0-test/`（gitignore）。注意：只把 DP0 在 DTS 里 `okay` 只会让
-    `card0-DP-1` 出现，HDMI 仍然不能用，不要把它当成修复提交。
+  - ACPI 原始表、`ssdt.dsl` 和 `dump-acpi.py` 在本机 `~/repo/acpi-dumps/`
+    （不入库），DP 测试产物在 `debug/usbc-re/`（gitignore）。**DP0-only
+    仍然不是修复**；必须同时有 connector graph、DP0 和缺失事件注入（或
+    AOP 真的发 PAN）。
 * **GRUB 核是手工资产**：不要试图用 `grub-install`「修好」它。
 
 ---
@@ -288,7 +310,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 49 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 55 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与
