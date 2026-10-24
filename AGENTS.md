@@ -240,7 +240,8 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   - `0056`：aux HPD bridge 只有在 DP connector probe 之前注册才会进 bridge
     chain，顺序不保证。因此 helper 在报 attach 前先调
     `msm_dp_display_phy_prepare()`（清 `phy_initialized` 后重跑
-    `host_phy_init()`/`dp_aux_init()`，不调 `phy_exit()`），HPD 则直接调
+    `host_phy_init()`/`dp_aux_init()`；0058 再改成先 `host_phy_exit()`
+    再 init），HPD 则直接调
     msm DP bridge 的 `hpd_notify` + `drm_kms_helper_hotplug_event()`。
   - `modules-load.d/xiaomi-usbc-dp.conf` 开机加载。
   - QMP 由 altmode 切到 DP-only（pin C）；DP 走 2 lane，扩展坞 USB3 会掉。
