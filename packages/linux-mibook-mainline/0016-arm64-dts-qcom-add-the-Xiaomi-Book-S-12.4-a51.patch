@@ -48,7 +48,7 @@ new file mode 100644
 index 000000000000..5a6005c70773
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-@@ -0,0 +1,1553 @@
+@@ -0,0 +1,1536 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +/*
 + * Xiaomi Book S 12.4 (SC8180X / SC8180XP).
@@ -219,6 +219,11 @@ index 000000000000..5a6005c70773
 +	 *   0x0000 = PON KPDPWR  -> the power key, enabled below as pmc8180_pwrkey
 +	 *   0x0001 = PON RESIN   -> volume down, enabled below as pmc8180_resin
 +	 *   0x0085 = GPIO 6      -> volume up (verified on hardware)
++	 *
++	 * GPIO 5 (ACPI pin 0x0084) was tried as well, but it is not ours: the
++	 * PMIC arbiter answers writes to 0xc440/0xc441 (its MODE_CTL/EN_CTL)
++	 * with "disallowed SPMI write" and -EPERM, so Linux cannot even
++	 * configure the pin, let alone read the key.
 +	 */
 +	volume-up-6-keys {
 +		compatible = "gpio-keys";
@@ -230,20 +235,6 @@ index 000000000000..5a6005c70773
 +		volume-up-6 {
 +			label = "Volume Up";
 +			gpios = <&pmc8180_1_gpios 6 GPIO_ACTIVE_LOW>;
-+			linux,code = <KEY_VOLUMEUP>;
-+		};
-+	};
-+
-+	volume-up-5-keys {
-+		compatible = "gpio-keys";
-+		label = "Volume Up (pmc8180_1 gpio5)";
-+
-+		pinctrl-names = "default";
-+		pinctrl-0 = <&volume_up_5_default_state>;
-+
-+		volume-up-5 {
-+			label = "Volume Up";
-+			gpios = <&pmc8180_1_gpios 5 GPIO_ACTIVE_LOW>;
 +			linux,code = <KEY_VOLUMEUP>;
 +		};
 +	};
@@ -1524,22 +1515,14 @@ index 000000000000..5a6005c70773
 +};
 +
 +/*
-+ * Volume up is a PMIC GPIO.  Both readings below are declared for now, both as
-+ * inputs with an internal pull-up - matching the Surface Pro X port, which
-+ * drives its volume keys active-low with a pull-up.  If a key reports the
-+ * opposite of what is pressed, the flag (or the bias) is what needs flipping.
++ * Volume up is PMC8180_1 GPIO 6.  Declared as an input with an internal
++ * pull-up, matching the Surface Pro X port, which drives its volume keys
++ * active-low with a pull-up.  If the key reports the opposite of what is
++ * pressed, the flag (or the bias) is what needs flipping.
 + */
 +&pmc8180_1_gpios {
 +	volume_up_6_default_state: volume-up-6-default-state {
 +		pins = "gpio6";
-+		function = "normal";
-+		input-enable;
-+		bias-pull-up;
-+		qcom,drive-strength = <0>;
-+	};
-+
-+	volume_up_5_default_state: volume-up-5-default-state {
-+		pins = "gpio5";
 +		function = "normal";
 +		input-enable;
 +		bias-pull-up;
