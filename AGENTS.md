@@ -42,7 +42,7 @@ packages/<pkgname>/       每个包一个目录，makepkg 在这里跑
   PKGBUILD
   *.patch                 iio-sensor-proxy-ssc / rmtfs / linux-mibook-mainline
   *.install               pacman 钩子（提示、DKMS 重建、disable 单元）
-  0001..0058-*.patch      linux-mibook-mainline 的补丁集（平铺）
+  0001..0059-*.patch      linux-mibook-mainline 的补丁集（平铺）
   base.config             linux-mibook-mainline：ALARM bring-up 配置
   xiaomi-only.config      在其上的精简片段（含两个不能删的选项，见 §5）
 scripts/
@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.2.tar.xz`，delta 是平铺的 58 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.2.tar.xz`，delta 是平铺的 59 个补丁，
   它们是分支 `xiaomi-mainline-7.2`（基线 `upstream-v7.2`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -153,6 +153,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 | 0056 | `drm/msm/dp: deliver the injected HPD through the msm DP bridge`。`pmic_glink_altmode` 的 aux HPD bridge 只有在 DP connector probe 之前注册才会被 `drm_bridge_connector` 选为 `bridge_hpd`，顺序不保证。新增 `msm_dp_display_phy_prepare()`（强制重跑 `host_phy_init()`/`dp_aux_init()`，不 `phy_exit`），helper 在报 attach 前调用它，并直接调 msm DP bridge 的 `hpd_notify` + hotplug。 |
 | 0057 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: route the QMP mode mux`。QMP 节点加 `mode-switch;`，altmode 因此也会驱动 combo 的 mode mux；helper 默认 `pin_assignment=C`（DP-only），对应 10-23 能点亮的手工链路。代价是该口 USB3 掉到 USB2；`pin_assignment=3` 可回到 USB3+DP 试验。 |
 | 0058 | `phy: qcom-qmp-combo: harden the DP/USB3 refcounts, force DP PHY re-init`。重新加回 7.2-11 上点亮外屏所依赖的本地修复：`qmp_combo_dp_exit()`/`qmp_combo_com_exit()` 容忍零 refcount，DP PHY 已初始化时忽略 USB3-only 的 mux 请求；`msm_dp_display_phy_prepare()` 改成先 `host_phy_exit()` 再 `host_phy_init()`，强制重跑 `dp_aux_init()`。 |
+| 0059 | `drm/msm/dp: export a sink-presence probe for the USB-C glue`。把 `msm_dp_display_sink_present()` 导出给 `xiaomi_usbc_dp`；helper 用它在注入 HPD 前确认 AUX 上真的有 sink。 |
 
 ---
 
@@ -220,7 +221,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   `std` 与 `abl` 两种 SCM 后端对 `pas_id=12` 都是"返回成功但核不启动"。电源域、
   metadata、加载顺序、启动顺序都已实测排除；在 EBS 阶段发 `PAS_SHUTDOWN` 会挂死整机。
   要传感器就回 EL1，要 KVM 就进 EL2，二者在这台机器上互斥。
-* **USB-C 的 DisplayPort/HDMI（2026-10 重做：标准 altmode 路径 + 缺失事件注入）**。
+* **USB-C 的 DisplayPort/HDMI（2026-10 恢复 live helper：AP 侧直驱 SBU/QMP）**。
   接扩展坞（VIA hub + AX88179 + Billboard）时 Windows 下 HDMI 正常。根因不是
   QMP/SBU 不会切，而是 **AOP 不发 SC8180X 的 packed PAN 通知**：
   `pmic_glink_altmode` 收不到 DP transition；而 0x13 上实际是 UCSI 通知位图，
@@ -235,39 +236,23 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
     attach/detach 作为一次 transition **同步**交给标准 handle（typec
     switch/mux），并可选择不发 HPD；`no_pan` 时忽略 0x13，避免把 UCSI
     位图当 PAN。
-  - `0052`：`xiaomi_usbc_dp` 轮询 typec partner，调用上面的 API；不读 DPCD、
-    不写 connector status、不解绑 altmode。
-  - `0056`：aux HPD bridge 只有在 DP connector probe 之前注册才会进 bridge
-    chain，顺序不保证。因此 helper 在报 attach 前先调
-    `msm_dp_display_phy_prepare()`（清 `phy_initialized` 后重跑
-    `host_phy_init()`/`dp_aux_init()`；0058 再改成先 `host_phy_exit()`
-    再 init），HPD 则直接调
-    msm DP bridge 的 `hpd_notify` + `drm_kms_helper_hotplug_event()`。
-  - **不再开机自动加载**：`modules-load.d` 条目已删除。helper 只保留为手动
-    `modprobe xiaomi_usbc_dp` 的实验代码；自动加载会在每次插 dock 时触发
-    两次 16 秒 AUX 超时。
-  - QMP 由 altmode 切到 DP-only（pin C）；DP 走 2 lane，扩展坞 USB3 会掉。
-  - **2026-10-25 最终实测：Linux 侧无解，已停在这里**。在 QMP 已切 DP-only、
-    SBU GPIO 正确、HPD 正常的前提下，normal+C、normal+D、reverse+C 三种组合
-    全部在 `msm_dp_display_process_hpd_high()` 的 DPCD `0x102` 探测上
-    `-110`（32 × 250 ms ≈ 8 s；HPD 一次 + hotplug 一次 ≈ 16 s），`DP-1`
-    始终 `disconnected`。raw `SET_NEW_CAM` 用正确的 DP Configure VDO
-    （`am=0x405` pin C / `0x805` pin D，CAM1）时 AOP 仍返回
-    `ret=0, CCI=0x80001000`，但返回的 CCI 和长度与上一条
-    `GET_CAPABILITY` 完全相同，说明 AOP 只在 GLINK 层 ACK，PMIC UCSI
-    没有执行。`GET_CAPABILITY` 仍是 `features=0`；
-    `GET_CURRENT_CAM` 有值但 `number_of_alternate_modes=0`。
-    根因：Windows 的 `USBC000._DSM(OPMW)` 最终写 `PMGK.UCSI`，而
-    `PMGK.UCSI` 是 `\_SB.ABD` 上的 GenericSerialBus（I2C 0x03）；Linux
-    没有 `ABD` 控制器/驱动，`ABD` 也没有 `_CRS`，所以这条唯一能切 PMIC
-    SS mux 的路径在 Linux 里不可达。启动时插着 dock、Windows warm reboot
-    到 Linux 也都试过，均无画面。
-    结论：主机侧（HPD/SBU/QMP/PHY/orientation/pin/AOP CAM）全部排除；
-    **不要再从 QMP 重头试**。要恢复 DP 只能在 Linux 里实现 ABD/AOP 侧
-    的 PMIC UCSI 通道（或改 AOP 固件），这不是本仓库当前能做的。
-    `orientation_override`/`pin_assignment` 仍保留作手动实验参数。
-  - 旧的 QMP USB3-only guard、DPCD sink 轮询、altmode unbind、xHCI/NIC hack
-    全部删除；不要装回 7.2-9..14 的 helper。
+  - `0052`：恢复 7.2-9/7.2-11 验证过的 `xiaomi_usbc_dp` live helper：直接找
+    `usbprim-sbu-mux`/`88e8000.phy` 的 typec class 设备，SBU switch 使用
+    **反相后的 orientation**（PI3USB102 SEL 与 QMP 相反，
+    `sbu_select_inverted=1`），SBU/QMP mux 都设 `TYPEC_DP_STATE_D`；先
+    `msm_dp_display_phy_prepare()`，再 `altmode_unbind()`，再 set SBU/QMP；
+    用 `msm_dp_display_sink_present()` 读 AUX sink count，只在跳变时 HPD。
+  - `0056`/`0058`：`msm_dp_display_phy_prepare()` 强制重跑 DP PHY/AUX init；
+    QMP refcount guard 防止 altmode 的 USB3-only 请求抢走 PHY。
+  - `0059`：把 `msm_dp_display_sink_present()` 导出给 helper。
+  - `modules-load.d/xiaomi-usbc-dp.conf` 恢复开机自动加载。
+  - **2026-10-25 结论**：7.2-16 的标准 altmode 重写丢了 SBU 反相、pin D、
+    altmode unbind 三个关键点，AUX 一直 `-110`；不是 Linux 无法点亮。
+    7.2-9/7.2-11 的 live helper 已经让 `card0-DP-1` 变 `connected` 并点亮
+    外屏。Windows 的 `USBC000._DSM`→`ABD` 只是“让 PMIC 自己切”的另一条
+    路，Linux 够不到，但不是唯一方法。`sbu_select_inverted` 保留为调试参数；
+    扩展坞 USB3 仍可能掉到 USB2。
+  - 不要再用 7.2-16 的标准 altmode 重写替代 live helper；已验证的是 AP 侧直驱路径。
   旧的逆向结论保留（重新开工前先读）：
   - Windows 走 **PMIC 自己的 UCSI**：`qcusbcucsi8180.sys` 绑定 `ACPI\QCOM04A9`
     （HID_UCS0）；ACPI `USBC000`（`_DSM` GUID `6f8398c2-7ca4-11e4-ad36-631042b5008f`，
@@ -337,7 +322,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 58 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 59 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与

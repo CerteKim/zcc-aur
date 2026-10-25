@@ -22,7 +22,7 @@
 
 pkgbase="linux-mibook-mainline"
 pkgver="7.2"
-pkgrel="17"
+pkgrel="18"
 
 _pkgdesc="Linux Xiaomi Book S 12.4 (mainline ${pkgver} + patch set)"
 _dtbs=("qcom/sc8180x-xiaomi-book-12.4.dtb"
@@ -40,10 +40,12 @@ source=(
     "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-${pkgver}.tar.xz"
     "base.config"
     "xiaomi-only.config"
+    "xiaomi-usbc-dp.conf"
     "${pkgbase}.preset"
     "${_patches[@]}"
 )
 sha256sums=('f9fef3d14c0df53819026f4be74459835c2a0b0dcbf5b5bbd9ea19f0829402b3'
+            'SKIP'
             'SKIP'
             'SKIP'
             'SKIP'
@@ -140,6 +142,10 @@ _package() {
         install -Dm644 "arch/arm64/boot/dts/${dtb}" "${modulesdir}/dtb/${dtb}"
     done
     mkdir -p "${pkgdir}/boot/dtb/${pkgbase}" && cp -r "${modulesdir}/dtb/." "${pkgdir}/boot/dtb/${pkgbase}/"
+
+    msg2 "Installing modules-load.d entry..."
+    install -Dm644 "${srcdir}/xiaomi-usbc-dp.conf" \
+        "${pkgdir}/usr/lib/modules-load.d/xiaomi-usbc-dp.conf"
 
     msg2 "Installing mkinitcpio preset..."
 

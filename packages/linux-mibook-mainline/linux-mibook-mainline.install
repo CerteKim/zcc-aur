@@ -20,6 +20,7 @@ NOTE
 
 post_install() {
     grub_note
+    systemctl restart systemd-modules-load.service 2>/dev/null || true
 }
 
 post_upgrade() {
@@ -27,6 +28,7 @@ post_upgrade() {
         echo "WARNING: /boot appears to be a separate partition but is not mounted."
     fi
     grub_note
+    systemctl restart systemd-modules-load.service 2>/dev/null || true
 }
 
 post_remove() {

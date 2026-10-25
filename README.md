@@ -385,27 +385,17 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
 * **屏幕自动旋转还有一个 GNOME 侧的坑**：mutter 在登录时可能不去认领加速度计
   （mutter#4931），表现为 `HasAccelerometer=true` 但屏幕永不旋转。这属于用户会话
   配置，仓库不接管。
-* **USB-C 的 HDMI/DP 输出（实验性，当前仍不可用）**。7.2-16 起走 SC8180X 的
-  标准 altmode 路径：connector graph 把 QMP combo PHY 和 SBU mux 接到
-  `pmic_glink_altmode`，`xiaomi_usbc_dp` 只在 AOP 缺失 DP 通知时补一次
-  attach/detach。QMP 已能切到 DP-only（pin C/D 都试过），HPD、SBU GPIO、
-  QMP PHY 初始化都正常，但 AUX/DPCD 一直 `-110`，`card0-DP-1` 始终
-  `disconnected`。
-  2026-10-25 最终定位：Linux 的 AOP GLINK UCSI 代理只能读；`SET_NEW_CAM`
-  用正确的 DP Configure VDO 发送时 AOP 只在 GLINK 层 ACK，返回的是上一条
-  `GET_CAPABILITY` 的旧 CCI，PMIC UCSI 没有执行。Windows 的
-  `USBC000._DSM(OPMW)` 最终写 `PMGK.UCSI`，而它是 `\_SB.ABD` 上的
-  GenericSerialBus（I2C 0x03）；Linux 没有 ABD 控制器/驱动，ABD 也没有
-  `_CRS`，所以唯一能切 PMIC SS mux 的路径在 Linux 里不可达。启动时插着 dock、
-  Windows warm reboot 到 Linux 也都试过，均无画面。
-  **helper 不再开机自动加载**；手动 `modprobe xiaomi_usbc_dp` 仅用于实验，
-  插 dock 会触发两次 16 秒 AUX 超时。在 AUX 通过前不要拿它做日常外接屏。
-  调试参数：`orientation_override`（0=UCSI、1=normal、2=reverse）和
-  `pin_assignment`（默认 C/DP-only；`3` 是 USB3+DP）。
-* **USB-C 的 HDMI/DP 输出仍不可用**：Windows 下正常，Linux 下 `card0-DP-1`
-  会出现但一直 `disconnected`（扩展坞的 Billboard 接口也是同一个原因）。SC8180X
-  的 PD/alt-mode 由 AOP 固件管，Linux 的 AOP GLINK UCSI 代理不支持 alt mode；
-  完整定位与后续逆向方向见 AGENTS §7 的「USB-C 的 DisplayPort/HDMI」条目。
+* **USB-C 的 HDMI/DP 输出（7.2-18 恢复已验证的 live helper）**。7.2-18 起
+  回到 7.2-9/7.2-11 真正点亮过外屏的 AP 侧 helper：直接设置 SBU/QMP mux，
+  SBU 的 SEL 极性相对 QMP 反相（`sbu_select_inverted=1`），pin assignment 用 D，
+  通过 `msm_dp_display_sink_present()` 读 AUX sink count，只在插入/拔出跳变时
+  注入 HPD；`modules-load.d` 恢复开机自动加载。
+  7.2-16 的标准 altmode 重写丢掉了 SBU 反相、pin D 和 altmode unbind，AUX
+  一直 `-110`，所以那版不亮；不是 Linux 无法点亮。Windows 的
+  `USBC000._DSM`→`ABD` 只是让 PMIC 自己切 SS mux 的另一条路，Linux 够不到，
+  但不是唯一方法。
+  这仍是平台 workaround：suspend/replug 需要实测；helper 加载期间该口
+  USB3 SuperSpeed 可能掉到 USB2。
 
 ---
 

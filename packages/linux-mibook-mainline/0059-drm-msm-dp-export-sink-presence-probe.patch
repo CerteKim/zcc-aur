@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Sun, 25 Oct 2026 16:35:00 +0800
+Subject: [PATCH] drm/msm/dp: export a sink-presence probe for the USB-C glue
+
+The xiaomi_usbc_dp helper needs to know whether the DP sink (or a branch
+device with a downstream sink) actually answers over AUX before it
+injects HPD.  Add msm_dp_display_sink_present(), using the same DPCD /
+sink-count probe as msm_dp_bridge_detect(), and export it for the helper.
+
+This is only used by the SC8180X platform helper.
+---
+--- a/drivers/gpu/drm/msm/dp/dp_display.h
++++ b/drivers/gpu/drm/msm/dp/dp_display.h
+@@ -34,5 +34,6 @@
+ void msm_dp_display_set_psr(struct msm_dp *dp, bool enter);
+ void msm_dp_display_debugfs_init(struct msm_dp *msm_dp_display, struct dentry *dentry, bool is_edp);
+ bool msm_dp_display_phy_prepare(struct msm_dp *msm_dp_display);
++bool msm_dp_display_sink_present(struct msm_dp *msm_dp_display);
+ 
+ #endif /* _DP_DISPLAY_H_ */
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -936,6 +936,68 @@
+ }
+ EXPORT_SYMBOL_GPL(msm_dp_display_phy_prepare);
+ 
++/**
++ * msm_dp_display_sink_present() - probe the DP sink over AUX
++ * @msm_dp_display: DP display object
++ *
++ * Bring the DP PHY/AUX path up, read the sink's DPCD capabilities and, for a
++ * branch device, its downstream sink count.  This is the same probe used by
++ * msm_dp_bridge_detect(), exposed for the USB-C glue so it can decide whether
++ * a DP sink is actually present before injecting HPD.
++ *
++ * Return: true when a sink (or branch with a downstream sink) answers.
++ */
++bool msm_dp_display_sink_present(struct msm_dp *msm_dp_display)
++{
++	struct msm_dp_display_private *dp =
++		container_of(msm_dp_display, struct msm_dp_display_private,
++			     msm_dp_display);
++	u8 dpcd[DP_RECEIVER_CAP_SIZE];
++	struct drm_dp_desc desc;
++	bool phy_deinit;
++	bool present = false;
++	int ret;
++
++	if (!dp->aux || !msm_dp_display->connector)
++		return false;
++
++	guard(mutex)(&dp->plugged_lock);
++
++	ret = pm_runtime_resume_and_get(&msm_dp_display->pdev->dev);
++	if (ret)
++		return false;
++
++	phy_deinit = msm_dp_display_host_phy_init(dp);
++	msm_dp_aux_enable_xfers(dp->aux, true);
++
++	ret = drm_dp_read_dpcd_caps(dp->aux, dpcd);
++	if (ret)
++		goto out;
++
++	ret = drm_dp_read_desc(dp->aux, &desc, drm_dp_is_branch(dpcd));
++	if (ret)
++		goto out;
++
++	present = true;
++	if (drm_dp_read_sink_count_cap(msm_dp_display->connector, dpcd, &desc)) {
++		int sink_count = drm_dp_read_sink_count(dp->aux);
++
++		drm_dbg_dp(dp->drm_dev, "sink_count = %d\n", sink_count);
++		present = sink_count > 0;
++	}
++
++out:
++	if (!dp->plugged && phy_deinit) {
++		msm_dp_aux_enable_xfers(dp->aux, false);
++		msm_dp_display_host_phy_exit(dp);
++	}
++
++	pm_runtime_put_sync(&msm_dp_display->pdev->dev);
++
++	return present;
++}
++EXPORT_SYMBOL_GPL(msm_dp_display_sink_present);
++
+ static irqreturn_t msm_dp_display_irq_handler(int irq, void *dev_id)
+ {
+ 	struct msm_dp_display_private *dp = dev_id;

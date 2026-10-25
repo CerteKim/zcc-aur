@@ -1,22 +1,15 @@
-From 2f2c88dee677d788fd72be2ef5f19b3f6ea0b3ea Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
-Date: Sun, 25 Oct 2026 02:00:14 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: route the QMP
- mode mux
+Date: Sun, 25 Oct 2026 01:30:00 +0800
+Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: route the QMP mode mux
 
-The QMP combo defaults to USB3+DP, but the AUX channel on this board only
-comes up after the QMP is switched to DP-only (the manual chain that lit
-the dock used TYPEC_DP_STATE_C).  Add the mode-switch property to the QMP
-node so pmic_glink_altmode drives the combo mode as well as the SBU mux,
-and default the glue driver to pin assignment C (DP-only).
-
-This trades the dock USB3 SuperSpeed link for a working DP AUX path; use
-pin_assignment=3 to test the USB3+DP mode again.
+Add mode-switch to the primary QMP combo PHY so it registers a typec
+mode mux/switch device.  The xiaomi_usbc_dp helper drives that class
+device directly (pin assignment D), instead of relying on
+pmic_glink_altmode, which never receives the SC8180X DP notification.
 ---
- arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts |  1 +
- drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c               | 10 +++++++---
- 2 files changed, 8 insertions(+), 3 deletions(-)
-
+ arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts | 1 +
+ 1 file changed, 1 insertion(+)
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 index 941f383b5..cc0ef1a3b 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
@@ -29,28 +22,3 @@ index 941f383b5..cc0ef1a3b 100644
  	orientation-switch;
  
  	status = "okay";
-diff --git a/drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c b/drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c
-index fae0e6911..9f4940fe5 100644
---- a/drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c
-+++ b/drivers/gpu/drm/msm/dp/xiaomi_usbc_dp.c
-@@ -69,10 +69,14 @@ module_param(orientation_override, int, 0644);
- MODULE_PARM_DESC(orientation_override,
- 		 "0=UCSI orientation, 1=force normal, 2=force reverse");
- 
--/* DisplayPort pin assignment: 0 = A, 3 = D (two-lane DP + USB3). */
--static int pin_assignment = DP_PIN_ASSIGN_D;
-+/*
-+ * DisplayPort pin assignment.  C (DP-only) is what the SC8180X combo PHY
-+ * needs for AUX to come up on this board; D would keep USB3 but has not
-+ * produced a working AUX channel.  Override at load time if needed.
-+ */
-+static int pin_assignment = DP_PIN_ASSIGN_C;
- module_param(pin_assignment, int, 0644);
--MODULE_PARM_DESC(pin_assignment, "DisplayPort pin assignment (0=A, 3=D)");
-+MODULE_PARM_DESC(pin_assignment, "DisplayPort pin assignment (0=A, 2=C, 3=D)");
- 
- static enum typec_orientation xiaomi_usbc_dp_orientation(struct xiaomi_usbc_dp *x)
- {
--- 
-2.56.0
-
