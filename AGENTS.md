@@ -243,17 +243,29 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
     `host_phy_init()`/`dp_aux_init()`；0058 再改成先 `host_phy_exit()`
     再 init），HPD 则直接调
     msm DP bridge 的 `hpd_notify` + `drm_kms_helper_hotplug_event()`。
-  - `modules-load.d/xiaomi-usbc-dp.conf` 开机加载。
+  - **不再开机自动加载**：`modules-load.d` 条目已删除。helper 只保留为手动
+    `modprobe xiaomi_usbc_dp` 的实验代码；自动加载会在每次插 dock 时触发
+    两次 16 秒 AUX 超时。
   - QMP 由 altmode 切到 DP-only（pin C）；DP 走 2 lane，扩展坞 USB3 会掉。
-  - **2026-10-25 实测状态**：HPD 已通（`HPD 1 via msm_dp_bridge_hpd_notify`），
-    SBU GPIO 正常（152 low / 100 随 orientation），raw pmic_glink client 发
-    `SET_NEW_CAM am=0x301` 也被 AOP 接受（CCI=0x80001000），但 AUX/DPCD
-    仍然 `-110`，`DP-1` 一直 disconnected（当时 QMP 仍是 USB3DP）。
-    `0057` 改成 DP-only 后仍失败；`0058` 重新加回 7.2-11 的 QMP refcount guard
-    和 force `host_phy_exit()`，7.2-16 待实测。如果 0058 仍失败，主机侧
-    （HPD/SBU/QMP 模式/PHY re-init/AOP CAM）就都排除了，剩余重点转向
-    dock/显示器/线或 PMIC 侧 SS 通道；不要再从 QMP 重头试。`orientation_override`（0=UCSI、
-    1=normal、2=reverse）和 `pin_assignment`（默认 C/DP-only）保留为调试参数。
+  - **2026-10-25 最终实测：Linux 侧无解，已停在这里**。在 QMP 已切 DP-only、
+    SBU GPIO 正确、HPD 正常的前提下，normal+C、normal+D、reverse+C 三种组合
+    全部在 `msm_dp_display_process_hpd_high()` 的 DPCD `0x102` 探测上
+    `-110`（32 × 250 ms ≈ 8 s；HPD 一次 + hotplug 一次 ≈ 16 s），`DP-1`
+    始终 `disconnected`。raw `SET_NEW_CAM` 用正确的 DP Configure VDO
+    （`am=0x405` pin C / `0x805` pin D，CAM1）时 AOP 仍返回
+    `ret=0, CCI=0x80001000`，但返回的 CCI 和长度与上一条
+    `GET_CAPABILITY` 完全相同，说明 AOP 只在 GLINK 层 ACK，PMIC UCSI
+    没有执行。`GET_CAPABILITY` 仍是 `features=0`；
+    `GET_CURRENT_CAM` 有值但 `number_of_alternate_modes=0`。
+    根因：Windows 的 `USBC000._DSM(OPMW)` 最终写 `PMGK.UCSI`，而
+    `PMGK.UCSI` 是 `\_SB.ABD` 上的 GenericSerialBus（I2C 0x03）；Linux
+    没有 `ABD` 控制器/驱动，`ABD` 也没有 `_CRS`，所以这条唯一能切 PMIC
+    SS mux 的路径在 Linux 里不可达。启动时插着 dock、Windows warm reboot
+    到 Linux 也都试过，均无画面。
+    结论：主机侧（HPD/SBU/QMP/PHY/orientation/pin/AOP CAM）全部排除；
+    **不要再从 QMP 重头试**。要恢复 DP 只能在 Linux 里实现 ABD/AOP 侧
+    的 PMIC UCSI 通道（或改 AOP 固件），这不是本仓库当前能做的。
+    `orientation_override`/`pin_assignment` 仍保留作手动实验参数。
   - 旧的 QMP USB3-only guard、DPCD sink 轮询、altmode unbind、xHCI/NIC hack
     全部删除；不要装回 7.2-9..14 的 helper。
   旧的逆向结论保留（重新开工前先读）：
