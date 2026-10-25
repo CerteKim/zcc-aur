@@ -25,6 +25,12 @@
 #     arms it and Qualcomm's hypervisor feeds it while Linux runs in EL1; with
 #     Secure-Launch (slbounce) Linux runs in EL2 instead and, without this, the
 #     machine resets itself silently ~56 s into the boot.
+#   * a udev rule + oneshot that binds the Himax HIMX1234 touchscreen.  Its
+#     first i2c_hid_of probe NAKs because the firmware leaves the rails on with
+#     the controller parked; the driver core maps that to -ENXIO ("rejects
+#     match", silent) and never retries, so the panel has no touch until the
+#     device is bound by hand.  A second bind power-cycles the rails and works
+#     -- see the script's own comment.
 #
 # It used to carry prebuilt panel device trees; those were bring-up snapshots and
 # are superseded by the kernel source.  See the config package's history.
@@ -36,8 +42,8 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=14
-pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, touchpad fuzz, RA9530 pen policy"
+pkgrel=15
+pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, touchpad fuzz, Himax touch bind retry, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
 license=('custom')
@@ -64,6 +70,9 @@ source=(
     'ucm-HiFi.conf'
     'ucm-TIMI-XiaomiBook12.4-INVALID-TM2133.conf'
     '99-qcom-watchdog.conf'
+    '89-xiaomi-touchscreen-bind.rules'
+    'xiaomi-touchscreen-bind.service'
+    'xiaomi-touchscreen-bind.sh'
 )
 sha256sums=(
     'ac749d7117accb0a8032cbdb331d3dee2f774a98cf502365ab86c514cceadf0a'
@@ -80,6 +89,9 @@ sha256sums=(
     '60228fe7ea4971b75c130987ae430f33b6a54c61cde25186a77b7bad124862f3'
     '4eef301b0ef2e38b7a35bb12115b5886a3a40badb5d10043b52709a6e9755a50'
     '038a1cd7eb5c9d0385cffe06372c84cfd7d0085c21deb06427495c163afec84f'
+    '9ad54bee50906d9e453aa78e894323dd974ce99b706a3036d0029c97bf5b143e'
+    '8164e30715965281b149f06a4d31accfa9ae9259b741a3f59af0a01728526c39'
+    'b1f97ed0389a2977726a3f13283dd6826b126ca008d2f89b640b170dc819e640'
 )
 
 package() {
@@ -129,4 +141,16 @@ package() {
     # Without this the machine resets itself silently at some point during an EL2 boot (28-92 s observed).
     install -Dm644 99-qcom-watchdog.conf \
         "$pkgdir/usr/lib/systemd/system.conf.d/99-qcom-watchdog.conf"
+
+    # Himax HIMX1234 touchscreen (i2c 0-004f): the controller NAKs the first
+    # probe because the firmware leaves its rails on with the controller
+    # parked, and -ENXIO is never retried by the driver core.  The udev rule
+    # hands the device to systemd, which runs the retry helper; every failed
+    # probe powers the rails down, so the next attempt is a real power cycle.
+    install -Dm755 xiaomi-touchscreen-bind.sh \
+        "$pkgdir/usr/local/bin/xiaomi-touchscreen-bind.sh"
+    install -Dm644 xiaomi-touchscreen-bind.service \
+        "$pkgdir/usr/lib/systemd/system/xiaomi-touchscreen-bind.service"
+    install -Dm644 89-xiaomi-touchscreen-bind.rules \
+        "$pkgdir/usr/lib/udev/rules.d/89-xiaomi-touchscreen-bind.rules"
 }

@@ -1,0 +1,12 @@
+# Himax HIMX1234 touch controller (HID 4858:121a, i2c client "hid-over-i2c").
+#
+# It is dead after a normal boot: i2c_hid_of is autoloaded for the client, its
+# first probe runs while the firmware still has LDO4_C/LDO12_E enabled with
+# the controller parked, the address read is NAKed, and the driver core turns
+# that -ENXIO into "driver rejects this device" -- silently and without ever
+# retrying.  A second bind, after the failed probe has powered the rails down,
+# is a real power cycle and succeeds; see xiaomi-touchscreen-bind.sh.
+#
+# Hand the client over to systemd so the retry helper runs as soon as the
+# device exists (no manual `systemctl enable` needed).
+ACTION=="add", SUBSYSTEM=="i2c", ATTR{name}=="hid-over-i2c", TAG+="systemd", ENV{SYSTEMD_WANTS}+="xiaomi-touchscreen-bind.service"

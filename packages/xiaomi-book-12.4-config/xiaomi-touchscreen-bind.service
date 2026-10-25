@@ -1,0 +1,12 @@
+[Unit]
+Description=Bind the Himax HIMX1234 I2C-HID touchscreen
+Documentation=https://github.com/CerteKim/zcc-aur
+# Started by 89-xiaomi-touchscreen-bind.rules as soon as the i2c client
+# exists; see xiaomi-touchscreen-bind.sh for why the bind has to be retried.
+# The script is idempotent: it exits immediately when the client is missing or
+# already bound.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/xiaomi-touchscreen-bind.sh
+TimeoutStartSec=30

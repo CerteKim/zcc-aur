@@ -184,6 +184,18 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
   arm64 上它展开成 `Image.gz`，再 gzip 一次会得到 GRUB 引导不了的「gzip 套 gzip」。
 * **头文件包必须带 `tools/bpf/resolve_btfids/resolve_btfids`**：`CONFIG_DEBUG_INFO_BTF_MODULES=y`
   时每个外部 `.ko` 都要它，否则 DKMS 报 exit 127。PKGBUILD 里已按 Arch 的做法处理。
+* **触摸屏（Himax HIMX1234，i2c `0-004f`）第一次 probe 会被 NAK，而且没人重试**。
+  固件把 LDO4_C/LDO12_E 留在开启状态、控制器停在待机，`i2c_hid_of` 的第一次 probe
+  只看到「已经开着的电」，读 HID 描述符地址时被 NAK；驱动核心把 `-ENXIO` 当成
+  「这个驱动不接受该设备」，只打一条 `dev_dbg`（`rejects match`），**既不进
+  deferred 列表也不重试**。所以 `dmesg` 干净、`0-004f/driver` 不存在、手动
+  `echo 0-004f > /sys/bus/i2c/drivers/i2c_hid_of/bind` 又能好——失败路径把电断了，
+  第二次 probe 才是一次真正的掉电重启。
+  `xiaomi-book-12.4-config` 里的 `89-xiaomi-touchscreen-bind.rules` +
+  `xiaomi-touchscreen-bind.service` 把这个手动 bind 自动化（带重试）。**根治**要在
+  DT 里补 ACPI `\_SB.PEP0.LPXC` 给 `\_SB.TSC1` 的那段上电时序（GPIO 54 →
+  LDO4_C/LDO12_E → 200 ms → IRQ 122，见 `~/repo/acpi-dumps/dsdt.dsl`）；
+  改 DTB 前先读 `\_SB.TSC1` 的 DSTATE 0/3。
 
 ---
 

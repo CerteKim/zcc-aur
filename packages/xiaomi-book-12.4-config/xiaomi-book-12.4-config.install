@@ -6,6 +6,16 @@ post_install() {
     udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
 
     echo
+    echo "==> Himax 触摸屏（i2c 0-004f）开机自动绑定"
+    echo "    已装 /usr/lib/udev/rules.d/89-xiaomi-touchscreen-bind.rules +"
+    echo "    /usr/lib/systemd/system/xiaomi-touchscreen-bind.service"
+    echo "    由 udev 在设备出现时拉起，不需要 enable。装完立刻生效一次："
+    systemctl start xiaomi-touchscreen-bind.service 2>/dev/null || true
+    echo "    验证： readlink /sys/bus/i2c/devices/0-004f/driver"
+    echo "        grep -i 4858 /proc/bus/input/devices | head"
+    echo "    排错： journalctl -u xiaomi-touchscreen-bind -b"
+
+    echo
     echo "==> WCN3998 蓝牙地址（默认 02:00:00:12:34:56，可改 /etc/conf.d/bluetooth-bdaddr）"
     echo "    启用： sudo systemctl enable --now bluetooth-bdaddr.service"
 
