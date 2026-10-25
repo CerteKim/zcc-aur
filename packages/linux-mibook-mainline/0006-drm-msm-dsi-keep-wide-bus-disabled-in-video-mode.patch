@@ -1,7 +1,7 @@
-From f9c420dac78a386ecaef3d4461807c24be6b8a69 Mon Sep 17 00:00:00 2001
+From fb475cc1dbdcc63ab899fd1f251a7b433a21057a Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:01 +0800
-Subject: [PATCH] drm/msm/dsi: keep wide bus disabled in video mode
+Subject: [PATCH 06/49] drm/msm/dsi: keep wide bus disabled in video mode
 
 Video-mode DSC timing is programmed as a 3-byte-per-pixel-clock path, so
 enabling the wide bus there produces a garbled image.  Restrict wide bus
@@ -14,10 +14,10 @@ DSI0 link cannot be brought up.
  1 file changed, 7 insertions(+)
 
 diff --git a/drivers/gpu/drm/msm/dsi/dsi_host.c b/drivers/gpu/drm/msm/dsi/dsi_host.c
-index 982abaaac00d..24e5b8f74f82 100644
+index b292dfd..dc17975 100644
 --- a/drivers/gpu/drm/msm/dsi/dsi_host.c
 +++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
-@@ -797,6 +797,13 @@ bool msm_dsi_host_is_wide_bus_enabled(struct mipi_dsi_host *host)
+@@ -812,6 +812,13 @@ bool msm_dsi_host_is_wide_bus_enabled(struct mipi_dsi_host *host)
  {
  	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
  

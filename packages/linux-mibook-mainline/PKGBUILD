@@ -8,21 +8,21 @@
 #
 # The patches are a flat `git format-patch` export of the development branch
 #
-#   branch   xiaomi-mainline-7.2   (based on upstream v7.2 - the tarball below)
+#   branch   xiaomi-mainline-7.3   (based on upstream v7.3 - the tarball below)
 #
 # so they are numbered 0001.. and renumbered whenever a commit is dropped.  See
 # AGENTS.md for how the series is maintained.
 #
 # It does not carry the parked IRIS1/VPU bring-up with its qcom_scm and
-# mdt_loader hooks, and it does not re-add anything 7.2 already has upstream (the
+# mdt_loader hooks, and it does not re-add anything 7.3 already has upstream (the
 # Himax HX83121A driver and binding, the WCN3998 ROM version fix, the sdhci-msm
 # HS400 clock doubling, the a6xx IFPC NULL guard and preempt ordering, the phy
 # sc8180x match entry, the gcc-sc8180x PCIe GDSC retention, the fw_devlink
 # timeout work).
 
 pkgbase="linux-mibook-mainline"
-pkgver="7.2"
-pkgrel="19"
+pkgver="7.3"
+pkgrel="1"
 
 _pkgdesc="Linux Xiaomi Book S 12.4 (mainline ${pkgver} + patch set)"
 _dtbs=("qcom/sc8180x-xiaomi-book-12.4.dtb"
@@ -43,7 +43,7 @@ source=(
     "${pkgbase}.preset"
     "${_patches[@]}"
 )
-sha256sums=('f9fef3d14c0df53819026f4be74459835c2a0b0dcbf5b5bbd9ea19f0829402b3'
+sha256sums=('87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953'
             'SKIP'
             'SKIP'
             'SKIP'

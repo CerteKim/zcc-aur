@@ -1,8 +1,8 @@
-From 1ce2e428bdf5066d91b206bb5777af44dfa9d2ba Mon Sep 17 00:00:00 2001
+From ebc837fe4ed96c79f768987bdd4a9003790a3005 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:07 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x: describe the SLPI, SDHC2, DSI and
- IRIS blocks
+Subject: [PATCH 15/49] arm64: dts: qcom: sc8180x: describe the SLPI, SDHC2,
+ DSI and IRIS blocks
 
 Add the pieces the Xiaomi Book S 12.4 (a51) needs that upstream
 sc8180x.dtsi does not describe yet:
@@ -28,10 +28,10 @@ the second PMIC's children need.
  2 files changed, 278 insertions(+), 2 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-pmics.dtsi b/arch/arm64/boot/dts/qcom/sc8180x-pmics.dtsi
-index 451c9b984f1f..04339c4cd6d8 100644
+index 451c9b9..04339c4 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-pmics.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-pmics.dtsi
-@@ -75,6 +75,7 @@
+@@ -75,6 +75,7 @@ pmc8180_0: pmic@0 {
  		pon: pon@800 {
  			compatible = "qcom,pm8916-pon";
  			reg = <0x0800>;
@@ -39,7 +39,7 @@ index 451c9b984f1f..04339c4cd6d8 100644
  			pmc8180_pwrkey: pwrkey {
  				compatible = "qcom,pm8941-pwrkey";
  				interrupts = <0x0 0x8 0x0 IRQ_TYPE_EDGE_BOTH>;
-@@ -84,6 +85,15 @@
+@@ -84,6 +85,15 @@ pmc8180_pwrkey: pwrkey {
  
  				status = "disabled";
  			};
@@ -55,7 +55,7 @@ index 451c9b984f1f..04339c4cd6d8 100644
  		};
  
  		pmc8180_temp: temp-alarm@2400 {
-@@ -323,6 +333,9 @@
+@@ -323,6 +333,9 @@ pmic@5 {
  		compatible = "qcom,pmc8180c", "qcom,spmi-pmic";
  		reg = <0x5 SPMI_USID>;
  
@@ -65,7 +65,7 @@ index 451c9b984f1f..04339c4cd6d8 100644
  		pmc8180c_lpg: pwm {
  			compatible = "qcom,pmc8180c-lpg";
  
-@@ -332,5 +345,16 @@
+@@ -332,5 +345,16 @@ pmc8180c_lpg: pwm {
  
  			status = "disabled";
  		};
@@ -83,10 +83,10 @@ index 451c9b984f1f..04339c4cd6d8 100644
  	};
  };
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x.dtsi b/arch/arm64/boot/dts/qcom/sc8180x.dtsi
-index 45391768e245..f41f2bd37925 100644
+index de1b72b..d2a2c4c 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sc8180x.dtsi
-@@ -535,6 +535,13 @@
+@@ -535,6 +535,13 @@ memory@80000000 {
  		reg = <0x0 0x80000000 0x0 0x0>;
  	};
  
@@ -100,7 +100,7 @@ index 45391768e245..f41f2bd37925 100644
  	pmu {
  		compatible = "arm,armv8-pmuv3";
  		interrupts = <GIC_PPI 5 IRQ_TYPE_LEVEL_HIGH>;
-@@ -598,7 +605,7 @@
+@@ -598,7 +605,7 @@ cluster_pd: power-domain-cpu-cluster0 {
  		};
  	};
  
@@ -109,7 +109,7 @@ index 45391768e245..f41f2bd37925 100644
  		#address-cells = <2>;
  		#size-cells = <2>;
  		ranges;
-@@ -665,6 +672,27 @@
+@@ -665,6 +672,27 @@ reserved@9f800000 {
  			reg = <0x0 0x9f800000 0x0 0x800000>;
  			no-map;
  		};
@@ -137,7 +137,7 @@ index 45391768e245..f41f2bd37925 100644
  	};
  
  	smp2p-cdsp {
-@@ -2419,6 +2447,75 @@
+@@ -2419,6 +2447,75 @@ tlmm: pinctrl@3100000 {
  			wakeup-parent = <&pdc>;
  		};
  
@@ -213,7 +213,7 @@ index 45391768e245..f41f2bd37925 100644
  		remoteproc_mpss: remoteproc@4080000 {
  			compatible = "qcom,sc8180x-mpss-pas";
  			reg = <0x0 0x04080000 0x0 0x4040>;
-@@ -2485,6 +2582,58 @@
+@@ -2485,6 +2582,58 @@ glink-edge {
  			};
  		};
  
@@ -272,7 +272,7 @@ index 45391768e245..f41f2bd37925 100644
  		usb_prim_hsphy: phy@88e2000 {
  			compatible = "qcom,sc8180x-usb-hs-phy",
  				     "qcom,usb-snps-hs-7nm-phy";
-@@ -2957,6 +3106,94 @@
+@@ -2957,6 +3106,94 @@ videocc: clock-controller@ab00000 {
  			#power-domain-cells = <1>;
  		};
  
@@ -367,7 +367,7 @@ index 45391768e245..f41f2bd37925 100644
  		camcc: clock-controller@ad00000 {
  			compatible = "qcom,sc8180x-camcc";
  			reg = <0 0x0ad00000 0 0x20000>;
-@@ -3038,6 +3275,9 @@
+@@ -3038,6 +3275,9 @@ mdss_mdp: display-controller@ae01000 {
  				interrupt-parent = <&mdss>;
  				interrupts = <0>;
  
@@ -377,7 +377,7 @@ index 45391768e245..f41f2bd37925 100644
  				ports {
  					#address-cells = <1>;
  					#size-cells = <0>;
-@@ -3125,8 +3365,12 @@
+@@ -3125,8 +3365,12 @@ mdss_dsi0: dsi@ae94000 {
  					      "iface",
  					      "bus";
  
@@ -390,7 +390,7 @@ index 45391768e245..f41f2bd37925 100644
  
  				phys = <&mdss_dsi0_phy>;
  				phy-names = "dsi";
-@@ -3135,6 +3379,9 @@
+@@ -3135,6 +3379,9 @@ mdss_dsi0: dsi@ae94000 {
  
  				status = "disabled";
  
@@ -400,7 +400,7 @@ index 45391768e245..f41f2bd37925 100644
  				ports {
  					#address-cells = <1>;
  					#size-cells = <0>;
-@@ -3214,6 +3461,11 @@
+@@ -3214,6 +3461,11 @@ mdss_dsi1: dsi@ae96000 {
  					      "iface",
  					      "bus";
  
@@ -412,7 +412,7 @@ index 45391768e245..f41f2bd37925 100644
  				operating-points-v2 = <&dsi_opp_table>;
  				power-domains = <&rpmhpd SC8180X_MMCX>;
  
-@@ -3755,7 +4007,7 @@
+@@ -3755,7 +4007,7 @@ remoteproc_adsp: remoteproc@17300000 {
  
  			status = "disabled";
  

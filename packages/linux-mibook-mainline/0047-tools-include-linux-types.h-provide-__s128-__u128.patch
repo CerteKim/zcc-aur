@@ -1,14 +1,14 @@
-From b25ca2f6458c40fe623273b2d19fc057a8cc9a1c Mon Sep 17 00:00:00 2001
+From 70ab7146f39bddc4d94b0ee1898110705c96c69a Mon Sep 17 00:00:00 2001
 From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
 Date: Sat, 24 Oct 2026 22:48:24 +0800
-Subject: [PATCH] tools: include: linux/types.h: provide __s128/__u128
+Subject: [PATCH 47/49] tools: include: linux/types.h: provide __s128/__u128
 
 ---
  tools/include/linux/types.h | 11 +++++++++++
  1 file changed, 11 insertions(+)
 
 diff --git a/tools/include/linux/types.h b/tools/include/linux/types.h
-index d41f8a261..0741386db 100644
+index b6c473b..d0fd2a5 100644
 --- a/tools/include/linux/types.h
 +++ b/tools/include/linux/types.h
 @@ -13,6 +13,17 @@
@@ -29,6 +29,3 @@ index d41f8a261..0741386db 100644
  struct page;
  struct kmem_cache;
  
--- 
-2.56.0
-

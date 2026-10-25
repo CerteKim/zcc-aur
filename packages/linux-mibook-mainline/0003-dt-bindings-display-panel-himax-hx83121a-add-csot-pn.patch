@@ -1,7 +1,7 @@
-From c46944ab158230d85bc0047fa7da7a4e17f41863 Mon Sep 17 00:00:00 2001
+From 285d6a8f7873365c2538432629b12f86e977e2b4 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:29:59 +0800
-Subject: [PATCH] dt-bindings: display: panel: himax,hx83121a: add
+Subject: [PATCH 03/49] dt-bindings: display: panel: himax,hx83121a: add
  csot,pnc357db1-4
 
 The CSOT PNC357DB1-4 of the Xiaomi Book S 12.4 is driven by the same
@@ -9,11 +9,11 @@ Himax HX83121A controller.  It is supplied from vdd1, vddi and vdd, and
 its backlight is managed through the DCS interface (bl-supply), unlike
 the PPC357DB1-4 panels already described.
 ---
- .../bindings/display/panel/himax,hx83121a.yaml         | 10 ++++++++++
- 1 file changed, 10 insertions(+)
+ .../devicetree/bindings/display/panel/himax,hx83121a.yaml  | 7 +++++++
+ 1 file changed, 7 insertions(+)
 
 diff --git a/Documentation/devicetree/bindings/display/panel/himax,hx83121a.yaml b/Documentation/devicetree/bindings/display/panel/himax,hx83121a.yaml
-index e067a2f6d0b2..c7b9a5329c67 100644
+index aeca3c9..c7b9a53 100644
 --- a/Documentation/devicetree/bindings/display/panel/himax,hx83121a.yaml
 +++ b/Documentation/devicetree/bindings/display/panel/himax,hx83121a.yaml
 @@ -23,6 +23,7 @@ properties:
@@ -24,7 +24,7 @@ index e067a2f6d0b2..c7b9a5329c67 100644
        - const: himax,hx83121a
  
    reg:
-@@ -40,6 +41,15 @@ properties:
+@@ -40,6 +41,12 @@ properties:
    vddi-supply:
      description: power supply for IC
  
@@ -34,9 +34,6 @@ index e067a2f6d0b2..c7b9a5329c67 100644
 +  vdd-supply:
 +    description: panel supply
 +
-+  bl-supply:
-+    description: power supply for backlight, in case it's managed via DSC
-+
-   backlight: true
-   ports: true
+   bl-supply:
+     description: power supply for backlight, in case it's managed via DSC
  

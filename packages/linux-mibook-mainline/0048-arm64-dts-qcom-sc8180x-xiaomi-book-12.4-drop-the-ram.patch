@@ -1,15 +1,15 @@
-From 9bc413bb956b357055a79367f4413d72d415720b Mon Sep 17 00:00:00 2001
+From 51b8d7541671a969a7e034fc374179d16be55a06 Mon Sep 17 00:00:00 2001
 From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
 Date: Sat, 24 Oct 2026 22:48:24 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the
+Subject: [PATCH 48/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the
  ramoops node
 
 ---
- .../dts/qcom/sc8180x-xiaomi-book-12.4.dts     | 19 ------------------
+ .../dts/qcom/sc8180x-xiaomi-book-12.4.dts     | 19 -------------------
  1 file changed, 19 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-index 25e30c5a8..941f383b5 100644
+index 51b3ee5..a43868f 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 @@ -1657,22 +1657,3 @@ opp-670000000 {
@@ -35,7 +35,3 @@ index 25e30c5a8..941f383b5 100644
 -		ecc-size = <16>;
 -	};
 -};
--
--- 
-2.56.0
-

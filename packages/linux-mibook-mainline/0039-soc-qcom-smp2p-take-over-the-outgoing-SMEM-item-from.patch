@@ -1,8 +1,8 @@
-From a487cb876df18131dc12c4c1d4eb2329990252a1 Mon Sep 17 00:00:00 2001
+From 6dc22611a2426635bed853f25f59df5d717f23ae Mon Sep 17 00:00:00 2001
 From: Stephan Gerhold <stephan.gerhold@linaro.org>
 Date: Tue, 13 Oct 2026 18:17:29 +0800
-Subject: [PATCH] soc: qcom: smp2p: take over the outgoing SMEM item from boot
- firmware
+Subject: [PATCH 39/49] soc: qcom: smp2p: take over the outgoing SMEM item from
+ boot firmware
 
 On platforms where the boot firmware starts a remoteproc with a "lite"
 firmware (X1E, and SC8180X when the DSPs are owned by the firmware), the smp2p
@@ -316,6 +316,3 @@ index af0ceea..44b5044 100644
  	/*
  	 * Treat smp2p interrupt as wakeup source, but keep it disabled
  	 * by default. User space can decide enabling it depending on its
--- 
-2.56.0
-

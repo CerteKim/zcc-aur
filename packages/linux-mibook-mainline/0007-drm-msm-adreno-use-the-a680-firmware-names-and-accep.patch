@@ -1,7 +1,8 @@
-From d5f481066f9c123bafe926ca794ab6218e6812c5 Mon Sep 17 00:00:00 2001
+From 8a5cb0b221d3143820398c36762a8b544c69083c Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:02 +0800
-Subject: [PATCH] drm/msm/adreno: use the a680 firmware names and accept them
+Subject: [PATCH 07/49] drm/msm/adreno: use the a680 firmware names and accept
+ them
 
 The Adreno 680 in the SC8180X is driven by the firmware the vendor
 package ships as a680_sqe.fw and a680_gmu.bin; asking for the a630/a640
@@ -13,7 +14,7 @@ GPU and accept it in a6xx_ucode_check_version().
  2 files changed, 4 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
-index 3e6f409d13a2..4b46e074d8e2 100644
+index 90a0c7f..3600d15 100644
 --- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
 @@ -1094,8 +1094,8 @@ static const struct adreno_info a6xx_gpus[] = {
@@ -28,10 +29,10 @@ index 3e6f409d13a2..4b46e074d8e2 100644
  		.gmem = SZ_2M,
  		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
-index 8b3bb2fd433b..dad6bc5cc014 100644
+index 081e79e..c54da29 100644
 --- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
-@@ -1034,6 +1034,8 @@ static bool a6xx_ucode_check_version(struct a6xx_gpu *a6xx_gpu,
+@@ -1040,6 +1040,8 @@ static bool a6xx_ucode_check_version(struct a6xx_gpu *a6xx_gpu,
  			buf[0] & 0xfff, 0x095);
  	} else if (!strcmp(sqe_name, "a660_sqe.fw")) {
  		ret = true;

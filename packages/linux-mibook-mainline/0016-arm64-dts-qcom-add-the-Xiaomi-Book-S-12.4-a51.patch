@@ -1,7 +1,7 @@
-From 4a95f49e7dd9629fd96b4278642312936abb1f35 Mon Sep 17 00:00:00 2001
+From 5f6036f20238a45aa5f3f1e890bb22fced028648 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:08 +0800
-Subject: [PATCH] arm64: dts: qcom: add the Xiaomi Book S 12.4 (a51)
+Subject: [PATCH 16/49] arm64: dts: qcom: add the Xiaomi Book S 12.4 (a51)
 
 Describe the board on top of sc8180x.dtsi and sc8180x-pmics.dtsi:
 
@@ -27,15 +27,15 @@ region of its own, so the vendor's 20 KB ZAP carve-out is labelled
 gpu_zap_mem instead.
 ---
  arch/arm64/boot/dts/qcom/Makefile             |    1 +
- .../dts/qcom/sc8180x-xiaomi-book-12.4.dts     | 1553 +++++++++++++++++
- 2 files changed, 1554 insertions(+)
+ .../dts/qcom/sc8180x-xiaomi-book-12.4.dts     | 1536 +++++++++++++++++
+ 2 files changed, 1537 insertions(+)
  create mode 100644 arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
-index 6f33c4e2f09c..f32e2f188d4f 100644
+index 1c86e7e..d732d14 100644
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
-@@ -287,6 +287,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-idp2.dtb
+@@ -289,6 +289,7 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-idp2.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-crd-r3.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sc8180x-lenovo-flex-5g.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sc8180x-primus.dtb
@@ -45,7 +45,7 @@ index 6f33c4e2f09c..f32e2f188d4f 100644
  sc8280xp-huawei-gaokun3-el2-dtbs	:= sc8280xp-huawei-gaokun3.dtb sc8280xp-el2.dtbo
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 new file mode 100644
-index 000000000000..5a6005c70773
+index 0000000..4ba88bb
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 @@ -0,0 +1,1536 @@

@@ -1,8 +1,8 @@
-From ac3048e9edfbb7ce2e85a52e450a0cea241f0c04 Mon Sep 17 00:00:00 2001
+From bb81dfcc5c488bbc28fddb3baeb047cf567a9d5a Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:31:14 +0800
-Subject: [PATCH] soundwire: qcom: harden the AHB bridge, FIFO handling and IRQ
- path
+Subject: [PATCH 17/49] soundwire: qcom: harden the AHB bridge, FIFO handling
+ and IRQ path
 
 The WCD9340's SoundWire master on this board occasionally loses a
 register access, and each failure used to cascade:
@@ -28,10 +28,10 @@ register access, and each failure used to cascade:
  1 file changed, 183 insertions(+), 54 deletions(-)
 
 diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
-index 3d8f5a81eff1..8024a29cae66 100644
+index 55678a3..c1ef3cc 100644
 --- a/drivers/soundwire/qcom.c
 +++ b/drivers/soundwire/qcom.c
-@@ -143,6 +143,8 @@
+@@ -142,6 +142,8 @@
  #define MAX_FIFO_RD_RETRY					3
  #define SWR_OVERFLOW_RETRY_COUNT				30
  #define SWRM_LINK_STATUS_RETRY_CNT				100
@@ -40,7 +40,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  enum {
  	MASTER_ID_WSA = 1,
-@@ -200,6 +202,14 @@ struct qcom_swrm_ctrl {
+@@ -199,6 +201,14 @@ struct qcom_swrm_ctrl {
  	struct completion enumeration;
  	/* Port alloc/free lock */
  	struct mutex port_lock;
@@ -55,7 +55,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  	struct clk *hclk;
  	int irq;
  	unsigned int version;
-@@ -332,40 +342,49 @@ static int qcom_swrm_ahb_reg_read(struct qcom_swrm_ctrl *ctrl, int reg,
+@@ -331,40 +341,49 @@ static int qcom_swrm_ahb_reg_read(struct qcom_swrm_ctrl *ctrl, int reg,
  				  u32 *val)
  {
  	struct regmap *wcd_regmap = ctrl->regmap;
@@ -125,7 +125,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  }
  
  static int qcom_swrm_cpu_reg_read(struct qcom_swrm_ctrl *ctrl, int reg,
-@@ -444,12 +463,16 @@ static int swrm_wait_for_wr_fifo_avail(struct qcom_swrm_ctrl *ctrl)
+@@ -443,12 +462,16 @@ static int swrm_wait_for_wr_fifo_avail(struct qcom_swrm_ctrl *ctrl)
  		usleep_range(500, 510);
  	} while (fifo_retry_count--);
  
@@ -147,7 +147,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  }
  
  static bool swrm_wait_for_wr_fifo_done(struct qcom_swrm_ctrl *ctrl)
-@@ -538,7 +561,8 @@ static int qcom_swrm_cmd_fifo_rd_cmd(struct qcom_swrm_ctrl *ctrl,
+@@ -537,7 +560,8 @@ static int qcom_swrm_cmd_fifo_rd_cmd(struct qcom_swrm_ctrl *ctrl,
  	 * Check for outstanding cmd wrt. write fifo depth to avoid
  	 * overflow as read will also increase write fifo cnt.
  	 */
@@ -157,7 +157,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  	/* wait for FIFO RD to complete to avoid overflow */
  	usleep_range(100, 105);
-@@ -576,15 +600,31 @@ static int qcom_swrm_cmd_fifo_rd_cmd(struct qcom_swrm_ctrl *ctrl,
+@@ -575,15 +599,31 @@ static int qcom_swrm_cmd_fifo_rd_cmd(struct qcom_swrm_ctrl *ctrl,
  		dev_num: 0x%x, cmd_data: 0x%x\n",
  		reg_addr, ctrl->rcmd_id, dev_addr, cmd_data);
  
@@ -192,7 +192,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  	for (dev_num = 1; dev_num <= SDW_MAX_DEVICES; dev_num++) {
  		status = (val >> (dev_num * SWRM_MCP_SLV_STATUS_SZ));
-@@ -600,10 +640,22 @@ static int qcom_swrm_get_alert_slave_dev_num(struct qcom_swrm_ctrl *ctrl)
+@@ -599,10 +639,22 @@ static int qcom_swrm_get_alert_slave_dev_num(struct qcom_swrm_ctrl *ctrl)
  
  static void qcom_swrm_get_device_status(struct qcom_swrm_ctrl *ctrl)
  {
@@ -218,7 +218,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  	ctrl->slave_status = val;
  
  	for (i = 1; i <= SDW_MAX_DEVICES; i++) {
-@@ -619,9 +671,11 @@ static void qcom_swrm_set_slave_dev_num(struct sdw_bus *bus,
+@@ -618,9 +670,11 @@ static void qcom_swrm_set_slave_dev_num(struct sdw_bus *bus,
  					struct sdw_slave *slave, int devnum)
  {
  	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
@@ -232,7 +232,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  	status = (status >> (devnum * SWRM_MCP_SLV_STATUS_SZ));
  	status &= SWRM_MCP_SLV_STATUS_MASK;
  
-@@ -639,7 +693,7 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
+@@ -638,7 +692,7 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
  	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
  	struct sdw_slave *slave, *_s;
  	struct sdw_slave_id id;
@@ -241,7 +241,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  	bool found;
  	u64 addr;
  	int i;
-@@ -651,10 +705,12 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
+@@ -650,10 +704,12 @@ static int qcom_swrm_enumerate(struct sdw_bus *bus)
  			continue;
  
  		/*SCP_Devid5 - Devid 4*/
@@ -256,7 +256,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  		if (!val1 && !val2)
  			break;
-@@ -716,14 +772,21 @@ static irqreturn_t qcom_swrm_wake_irq_handler(int irq, void *dev_id)
+@@ -715,14 +771,21 @@ static irqreturn_t qcom_swrm_wake_irq_handler(int irq, void *dev_id)
  static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
  {
  	struct qcom_swrm_ctrl *ctrl = dev_id;
@@ -281,7 +281,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  	intr_sts_masked = intr_sts & ctrl->intr_mask;
  
  	do {
-@@ -746,7 +809,13 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
+@@ -745,7 +808,13 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
  			case SWRM_INTERRUPT_STATUS_NEW_SLAVE_ATTACHED:
  			case SWRM_INTERRUPT_STATUS_CHANGE_ENUM_SLAVE_STATUS:
  				dev_dbg_ratelimited(ctrl->dev, "SWR new slave attached\n");
@@ -296,7 +296,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  				if (ctrl->slave_status == slave_status) {
  					dev_dbg(ctrl->dev, "Slave status not changed %x\n",
  						slave_status);
-@@ -798,6 +867,19 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
+@@ -797,6 +866,19 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
  					"%s: SWR CMD error, fifo status 0x%x, flushing fifo\n",
  					__func__, value);
  				ctrl->reg_write(ctrl, SWRM_CMD_FIFO_CMD, 0x1);
@@ -316,7 +316,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  				break;
  			case SWRM_INTERRUPT_STATUS_DOUT_PORT_COLLISION:
  				dev_err_ratelimited(ctrl->dev,
-@@ -848,9 +930,24 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
+@@ -847,9 +929,24 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
  		}
  		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CLEAR],
  				intr_sts);
@@ -343,7 +343,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  	} while (intr_sts_masked);
  
  	clk_disable_unprepare(ctrl->hclk);
-@@ -880,6 +977,7 @@ static bool swrm_wait_for_frame_gen_enabled(struct qcom_swrm_ctrl *ctrl)
+@@ -879,6 +976,7 @@ static bool swrm_wait_for_frame_gen_enabled(struct qcom_swrm_ctrl *ctrl)
  static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
  {
  	u32 val;
@@ -351,7 +351,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  	/* Clear Rows and Cols */
  	val = FIELD_PREP(SWRM_MCP_FRAME_CTRL_BANK_ROW_CTRL_BMSK, ctrl->rows_index);
-@@ -899,9 +997,11 @@ static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
+@@ -898,9 +996,11 @@ static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
  				SWRM_INTERRUPT_STATUS_RMSK);
  
  	/* Configure No pings */
@@ -366,7 +366,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  	if (ctrl->version == SWRM_VERSION_1_7_0) {
  		ctrl->reg_write(ctrl, SWRM_LINK_MANAGER_EE, SWRM_EE_CPU);
-@@ -948,12 +1048,26 @@ static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
+@@ -947,12 +1047,26 @@ static int qcom_swrm_init(struct qcom_swrm_ctrl *ctrl)
  
  	swrm_wait_for_frame_gen_enabled(ctrl);
  	ctrl->slave_status = 0;
@@ -398,7 +398,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  	return 0;
  }
-@@ -967,6 +1081,14 @@ static int qcom_swrm_read_prop(struct sdw_bus *bus)
+@@ -966,6 +1080,14 @@ static int qcom_swrm_read_prop(struct sdw_bus *bus)
  		bus->hw_sync_min_links = 3;
  	}
  
@@ -413,7 +413,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  	return 0;
  }
  
-@@ -1005,9 +1127,12 @@ static int qcom_swrm_pre_bank_switch(struct sdw_bus *bus)
+@@ -1018,9 +1140,12 @@ static int qcom_swrm_pre_bank_switch(struct sdw_bus *bus)
  {
  	u32 reg = SWRM_MCP_FRAME_CTRL_BANK_ADDR(bus->params.next_bank);
  	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
@@ -428,7 +428,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  	u32p_replace_bits(&val, ctrl->cols_index, SWRM_MCP_FRAME_CTRL_BANK_COL_CTRL_BMSK);
  	u32p_replace_bits(&val, ctrl->rows_index, SWRM_MCP_FRAME_CTRL_BANK_ROW_CTRL_BMSK);
-@@ -1110,11 +1235,14 @@ static int qcom_swrm_port_enable(struct sdw_bus *bus,
+@@ -1123,11 +1248,14 @@ static int qcom_swrm_port_enable(struct sdw_bus *bus,
  	u32 reg;
  	struct qcom_swrm_ctrl *ctrl = to_qcom_sdw(bus);
  	u32 val;
@@ -444,7 +444,7 @@ index 3d8f5a81eff1..8024a29cae66 100644
  
  	if (enable_ch->enable)
  		val |= (enable_ch->ch_mask << SWRM_DP_PORT_CTRL_EN_CHAN_SHFT);
-@@ -1593,6 +1721,7 @@ static int qcom_swrm_probe(struct platform_device *pdev)
+@@ -1610,6 +1738,7 @@ static int qcom_swrm_probe(struct platform_device *pdev)
  	ctrl->dev = dev;
  	dev_set_drvdata(&pdev->dev, ctrl);
  	mutex_init(&ctrl->port_lock);

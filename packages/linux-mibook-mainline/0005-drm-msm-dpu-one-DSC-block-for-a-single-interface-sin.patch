@@ -1,7 +1,7 @@
-From 5e815ee81b80d8f767c9f08ec82b0d237c91e181 Mon Sep 17 00:00:00 2001
+From 8238c015b13bb3687cdee7fe4980b6ff83a1f24b Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:00 +0800
-Subject: [PATCH] drm/msm/dpu: one DSC block for a single-interface,
+Subject: [PATCH 05/49] drm/msm/dpu: one DSC block for a single-interface,
  single-slice topology
 
 A panel driven from a single interface with a single DSC slice needs one
@@ -15,7 +15,7 @@ The CSOT PNC357DB1-4 of the Xiaomi Book S 12.4 is such a panel.
  1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
-index 778e231d4967..c9423f132f3a 100644
+index 1f20695..f6d8ca5 100644
 --- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 +++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
 @@ -686,7 +686,10 @@ void dpu_encoder_update_topology(struct drm_encoder *drm_enc,

@@ -42,7 +42,7 @@ packages/<pkgname>/       每个包一个目录，makepkg 在这里跑
   PKGBUILD
   *.patch                 iio-sensor-proxy-ssc / rmtfs / linux-mibook-mainline
   *.install               pacman 钩子（提示、DKMS 重建、disable 单元）
-  0001..0052-*.patch      linux-mibook-mainline 的补丁集（平铺）
+  0001..0049-*.patch      linux-mibook-mainline 的补丁集（平铺）
   base.config             linux-mibook-mainline：ALARM bring-up 配置
   xiaomi-only.config      在其上的精简片段（含两个不能删的选项，见 §5）
 scripts/
@@ -100,8 +100,8 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.2.tar.xz`，delta 是平铺的 52 个补丁，
-  它们是分支 `xiaomi-mainline-7.2`（基线 `upstream-v7.2`）的 `git format-patch` 导出。
+* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 49 个补丁，
+  它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
 
@@ -119,7 +119,13 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 | `CONFIG_DRM_PANEL_HIMAX_HX83121A=m` | 必须是 `=m`，`panel-himax-hx83121a-dkms` 才有机会通过 depmod 的 `updates` 优先级覆盖它。`=y` 则内建驱动先绑定面板节点，DKMS 那份永远用不上。 |
 
 `base.config` 是这台机器 bring-up 用的 ALARM 配置；`prepare()` 用
-`merge_config.sh` 合并后跑 `olddefconfig`，7.2 新增/删除的符号由它处理。
+`merge_config.sh` 合并后跑 `olddefconfig`，7.3 新增/删除的符号由它处理。
+
+`xiaomi-only.config` 里还有一组 **dae**（eBPF 透明代理）依赖的选项：它的 CO-RE
+加载器必须有 vmlinux BTF（`CONFIG_DEBUG_INFO_BTF=y`，缺了就是 `btf: not found`），
+tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
+`BPF_STREAM_PARSER`。这组选项在 7.3 的合并配置里已全部生效；删之前先确认 dae
+还能不能加载 eBPF。
 
 ### 5.2 维护补丁集
 
@@ -129,27 +135,27 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 * **摘提交**：在开发树里 `git rebase -i` 删行（`GIT_SEQUENCE_EDITOR` 非交互），
   不要用 `git revert` —— 那会在序列里留下垃圾提交。改写前把旧 tip 记到
   `refs/backup/...`。摘完**重新导出并重新编号**。
-* **重新导出**：`git format-patch -o <pkgdir> upstream-v7.2..xiaomi-mainline-7.2`，
+* **重新导出**：`git format-patch -o <pkgdir> upstream-v7.3..xiaomi-mainline-7.3`，
   先清掉旧的 `00??-*.patch`。
-* **跟进上游基线**：fetch 新 tag（如 `v7.3`）→ 在开发树 rebase → 重新导出 →
+* **跟进上游基线**：fetch 新 tag（如 `v7.4`）→ 在开发树 rebase → 重新导出 →
   PKGBUILD 里改 `pkgver`/`pkgrel`、tarball URL、`sha256sums` 第一项。
 * `makepkg -e`（`--noextract`）**不会**刷新 `$srcdir` 里的补丁或重新应用它们；
-  补丁增删后要么手工同步 `src/linux-7.2`，要么全量重建。
+  补丁增删后要么手工同步 `src/linux-7.3`，要么全量重建。
 
 ### 5.3 几个值得记住的补丁（改序列前先读）
 
 | 补丁 | 内容 |
 |---|---|
-| 0028 | `drm/msm/adreno: restore the CX GBIF config on A640 and A680`。上游 `60a4e18e0e8a` 把 `GBIF_QSB_SIDE0..3` 搬进 catalog 时漏给 `ADRENO_6XX_GEN2` 挂 list，GEN2 的 GBIF QoS 侧配置整批丢失 → 进 GNOME 几十秒后 GPU 卡死、GMU 不再响应 HFI；GBIF 在 CX 域而 `a6xx_recover()` 复位的是 GX 域，所以复位救不回来。**通用缺陷，值得发上游**（带 `Fixes:` 与 `Signed-off-by`）。 |
-| 0030 / 0031 | 触摸在 resume 时挂掉：Himax `HIMX1234`（HID `4858:121a`）NAK `SET_POWER(SLEEP)`，abort 让 GENI 连后续传输也做不完。DTS 加 `wakeup-source` + 驱动加 `NO_SLEEP_ON_SUSPEND`（`hid-ids.h` 里加该 id），于是挂起阶段这条总线零流量。 |
-| 0034 | 背光 PWM 频率对齐原厂（19200 Hz / 9-bit）。`pwm-qcom-lpg` 会把周期量化到 `resolution × pre_div × 2^M / refclk` 的格点，原厂值**精确不可达**；取 `53230 ns` 得 18786 Hz（低 2.2%）。**陷阱**：填原厂的 `52083 ns` 会掉到 6-bit 分辨率、落到 `52500 ns`，频率只近 1.4% 但占空从 511 级掉到 63 级 —— 必须从**上方**逼近。 |
-| 0032 / 0033 / 0035 | 内置麦克风（DTS 的 `audio-routing` 要 `"DMICn" -> "MIC BIASx"` **和** `"DMICn" -> "MCLK"`）、采集前端收窄到 `S16_LE`、`DEC0 Volume` 限幅到 0 dB（UCM 把它当采集音量暴露，WirePlumber 100% 会映射到控件最大值 +40 dB）。 |
-| 0036 | `pinctrl: qcom: sc8180x` 标记坏掉的 PDC 双边沿 errata。 |
-| 0049 | `soundwire: qcom: reset the link when the clock-stop handshake fails`。两颗 WSA881x 功放由**自己的** runtime PM 在 3 秒 autosuspend 时拉高 `SD_N` 断电，而 WCD9340 里的 SoundWire master 也在同一个 3 秒点做 clock-stop 握手；顺序不利时广播读 `SDW_SCP_STAT` 拿不到 ack（`-EIO`），`swrm_runtime_suspend()` 把错误返回，`dev->power.runtime_error` 就此锁死 —— 之后每次开 PCM 都死在 `ASoC error (-22): at snd_soc_pcm_component_pm_runtime_get()`，重启 PipeWire 无效，只能重启机器（`wcd934x-soundwire.6.auto` 的 `power/runtime_status` 停在 `error`，两颗功放 `UNATTACHED`）。现在握手失败只 warn + 标记 `link_reset_required`，下一次 resume 走既有的 SW_RESET + 重新枚举路径把功放接回来；resume 时 `sdw_bus_exit_clk_stop()` 失败也回退到同一路径。**通用缺陷，值得发上游**。 |
-| 0048 | `arm64: dts: qcom: sc8180x: describe the remaining apps_smmu context interrupts`。厂商 IORT（与固件自带 DT 的前 106 条逐条一致）记了 128 个 context 中断，而 `sc8180x.dtsi` 只写了前 106 个；EL1 下 QHEE 把 SMMU 模拟成 106 个 context bank 所以够用，**EL2（slbounce）下真实硬件 IDR1 报 127**，`arm_smmu_device_probe()` 直接拒绝 → 所有带 `iommus` 的设备永久 defer。补上缺的 21 个（`GIC_SPI 776..796`），EL1 由 arm-smmu 截断到 106 不受影响；EL2 overlay 那份**伪造**的 128 条表（把 context-fault 处理器注册到不属于任何 context bank 的 SPI 上）随之删掉。**通用缺陷，值得发上游**。 |
-| 0050 | `tools: include: linux/types.h: provide __s128/__u128`。宿主 linux-api-headers 7.3 的 `asm/ptrace.h` 用了 `__u128`，而 tools 的 `linux/types.h` 遮蔽宿主同名头且没有这个 typedef；libbpf 的 `usdt.c` 一 include `linux/ptrace.h` 就报 `unknown type name '__u128'`，`resolve_btfids` 编不出来，`CONFIG_DEBUG_INFO_BTF=y` 的 cleanbuild 直接失败。补上内核 UAPI 同款 typedef（`__SIZEOF_INT128__` 保护）。 |
-| 0051 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the ramoops node`。DTS 的 `ramoops@a0500000` 每次启动四个 zone 都报 `uncorrectable error in header`，1 MiB 保留区只换来日志噪声；删掉节点，连带去掉只为它加的 `PSTORE_CONSOLE`/`PSTORE_RAM` 覆盖。 |
-| 0052 | `power: supply: qcom_battmgr: match the battery chemistry case-insensitively`。`battery_chemistry` 是 4 字节定宽、无 NUL 的字段；本机固件报 `"Lion"`，而驱动拿 `BATTMGR_CHEMISTRY_LEN`（4）去比全大写 `"LIO"`，所以 `technology` 一直是 `Unknown`，每次 BAT_INFO 刷新都打一条 `Unknown battery technology 'Lion'`。改成只比前 3 个有效字符并忽略大小写（`LIP`/`LiP` 两种写法随之合并）。上游后来只修了长度 4→3、没管大小写，跟进新基线时注意合并。 |
+| 0026 | `drm/msm/adreno: restore the CX GBIF config on A640 and A680`。上游 `60a4e18e0e8a` 把 `GBIF_QSB_SIDE0..3` 搬进 catalog 时漏给 `ADRENO_6XX_GEN2` 挂 list，GEN2 的 GBIF QoS 侧配置整批丢失 → 进 GNOME 几十秒后 GPU 卡死、GMU 不再响应 HFI；GBIF 在 CX 域而 `a6xx_recover()` 复位的是 GX 域，所以复位救不回来。**通用缺陷，值得发上游**（带 `Fixes:` 与 `Signed-off-by`）。 |
+| 0028 / 0029 | 触摸在 resume 时挂掉：Himax `HIMX1234`（HID `4858:121a`）NAK `SET_POWER(SLEEP)`，abort 让 GENI 连后续传输也做不完。DTS 加 `wakeup-source` + 驱动加 `NO_SLEEP_ON_SUSPEND`（`hid-ids.h` 里加该 id），于是挂起阶段这条总线零流量。 |
+| 0032 | 背光 PWM 频率对齐原厂（19200 Hz / 9-bit）。`pwm-qcom-lpg` 会把周期量化到 `resolution × pre_div × 2^M / refclk` 的格点，原厂值**精确不可达**；取 `53230 ns` 得 18786 Hz（低 2.2%）。**陷阱**：填原厂的 `52083 ns` 会掉到 6-bit 分辨率、落到 `52500 ns`，频率只近 1.4% 但占空从 511 级掉到 63 级 —— 必须从**上方**逼近。 |
+| 0030 / 0031 / 0033 | 内置麦克风（DTS 的 `audio-routing` 要 `"DMICn" -> "MIC BIASx"` **和** `"DMICn" -> "MCLK"`）、采集前端收窄到 `S16_LE`、`DEC0 Volume` 限幅到 0 dB（UCM 把它当采集音量暴露，WirePlumber 100% 会映射到控件最大值 +40 dB）。 |
+| 0034 | `pinctrl: qcom: sc8180x` 标记坏掉的 PDC 双边沿 errata。 |
+| 0046 | `soundwire: qcom: reset the link when the clock-stop handshake fails`。两颗 WSA881x 功放由**自己的** runtime PM 在 3 秒 autosuspend 时拉高 `SD_N` 断电，而 WCD9340 里的 SoundWire master 也在同一个 3 秒点做 clock-stop 握手；顺序不利时广播读 `SDW_SCP_STAT` 拿不到 ack（`-EIO`），`swrm_runtime_suspend()` 把错误返回，`dev->power.runtime_error` 就此锁死 —— 之后每次开 PCM 都死在 `ASoC error (-22): at snd_soc_pcm_component_pm_runtime_get()`，重启 PipeWire 无效，只能重启机器（`wcd934x-soundwire.6.auto` 的 `power/runtime_status` 停在 `error`，两颗功放 `UNATTACHED`）。现在握手失败只 warn + 标记 `link_reset_required`，下一次 resume 走既有的 SW_RESET + 重新枚举路径把功放接回来；resume 时 `sdw_bus_exit_clk_stop()` 失败也回退到同一路径。**通用缺陷，值得发上游**。 |
+| 0045 | `arm64: dts: qcom: sc8180x: describe the remaining apps_smmu context interrupts`。厂商 IORT（与固件自带 DT 的前 106 条逐条一致）记了 128 个 context 中断，而 `sc8180x.dtsi` 只写了前 106 个；EL1 下 QHEE 把 SMMU 模拟成 106 个 context bank 所以够用，**EL2（slbounce）下真实硬件 IDR1 报 127**，`arm_smmu_device_probe()` 直接拒绝 → 所有带 `iommus` 的设备永久 defer。补上缺的 21 个（`GIC_SPI 776..796`），EL1 由 arm-smmu 截断到 106 不受影响；EL2 overlay 那份**伪造**的 128 条表（把 context-fault 处理器注册到不属于任何 context bank 的 SPI 上）随之删掉。**通用缺陷，值得发上游**。 |
+| 0047 | `tools: include: linux/types.h: provide __s128/__u128`。宿主 linux-api-headers 7.3 的 `asm/ptrace.h` 用了 `__u128`，而 tools 的 `linux/types.h` 遮蔽宿主同名头且没有这个 typedef；libbpf 的 `usdt.c` 一 include `linux/ptrace.h` 就报 `unknown type name '__u128'`，`resolve_btfids` 编不出来，`CONFIG_DEBUG_INFO_BTF=y` 的 cleanbuild 直接失败。补上内核 UAPI 同款 typedef（`__SIZEOF_INT128__` 保护）。 |
+| 0048 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the ramoops node`。DTS 的 `ramoops@a0500000` 每次启动四个 zone 都报 `uncorrectable error in header`，1 MiB 保留区只换来日志噪声；删掉节点，连带去掉只为它加的 `PSTORE_CONSOLE`/`PSTORE_RAM` 覆盖。 |
+| 0049 | `power: supply: qcom_battmgr: match the battery chemistry case-insensitively`。`battery_chemistry` 是 4 字节定宽、无 NUL 的字段；本机固件报 `"Lion"`，而驱动拿 `BATTMGR_CHEMISTRY_LEN`（4）去比全大写 `"LIO"`，所以 `technology` 一直是 `Unknown`，每次 BAT_INFO 刷新都打一条 `Unknown battery technology 'Lion'`。改成只比前 3 个有效字符并忽略大小写（`LIP`/`LiP` 两种写法随之合并）。上游后来只修了长度 4→3、没管大小写，跟进新基线时注意合并。 |
 
 ---
 
@@ -267,7 +273,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 52 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 49 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与

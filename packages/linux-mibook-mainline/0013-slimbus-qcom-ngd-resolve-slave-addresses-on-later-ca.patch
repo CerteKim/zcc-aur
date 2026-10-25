@@ -1,7 +1,7 @@
-From 0eb73131669cbc031ad57c994b05dc841c3ae4fe Mon Sep 17 00:00:00 2001
+From 79317555bcc2962d62099342a1a7dcee8c43e751 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:06 +0800
-Subject: [PATCH] slimbus: qcom-ngd: resolve slave addresses on later
+Subject: [PATCH 13/49] slimbus: qcom-ngd: resolve slave addresses on later
  capability messages
 
 The slave addresses can arrive in a capability message that is not the
@@ -13,10 +13,10 @@ what the WCD9340 needs to be found on this board.
  1 file changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/slimbus/qcom-ngd-ctrl.c b/drivers/slimbus/qcom-ngd-ctrl.c
-index 3071e46d03be..e75f4c7af5e2 100644
+index 6e89415..224aad7 100644
 --- a/drivers/slimbus/qcom-ngd-ctrl.c
 +++ b/drivers/slimbus/qcom-ngd-ctrl.c
-@@ -1280,8 +1280,15 @@ capability_retry:
+@@ -1280,8 +1280,15 @@ static void qcom_slim_ngd_master_worker(struct work_struct *work)
  			dev_err(ctrl->dev, "unexpected state:%d\n",
  						ctrl->state);
  

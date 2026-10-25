@@ -1,7 +1,8 @@
-From ababfa71c42370fe8e7b6095ff91d52b291af552 Mon Sep 17 00:00:00 2001
+From 95e7a8d1ea8b707a6d361bc59a880bc737b4f8cf Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Sun, 11 Oct 2026 00:43:36 +0800
-Subject: [PATCH] pinctrl: qcom: sc8180x: mark the broken PDC dual-edge errata
+Subject: [PATCH 34/49] pinctrl: qcom: sc8180x: mark the broken PDC dual-edge
+ errata
 
 sc8180x carries the same generation of PDC IP as sm8150, whose dual-edge
 support is broken/missing -- the feature only appeared in later PDC
@@ -33,7 +34,7 @@ Cc: stable@vger.kernel.org
  1 file changed, 1 insertion(+)
 
 diff --git a/drivers/pinctrl/qcom/pinctrl-sc8180x.c b/drivers/pinctrl/qcom/pinctrl-sc8180x.c
-index 062cb913e5ee..fef21b2db57c 100644
+index 062cb91..fef21b2 100644
 --- a/drivers/pinctrl/qcom/pinctrl-sc8180x.c
 +++ b/drivers/pinctrl/qcom/pinctrl-sc8180x.c
 @@ -1597,6 +1597,7 @@ static struct msm_pinctrl_soc_data sc8180x_pinctrl = {

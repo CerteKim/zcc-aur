@@ -1,7 +1,8 @@
-From 3ec270c672b6311ddaf47f66bcc1c22a92473e58 Mon Sep 17 00:00:00 2001
+From f0cd386aae7feee78ca10fa7c6c547f5e06b8635 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:29:58 +0800
-Subject: [PATCH] dt-bindings: mmc: qcom,sdhci-msm: add qcom,sc8180x-sdhci
+Subject: [PATCH 01/49] dt-bindings: mmc: qcom,sdhci-msm: add
+ qcom,sc8180x-sdhci
 
 The SC8180X SDHC2 controller (microSD on the Xiaomi Book S 12.4) is
 compatible with the v5 programming model; the driver already binds it
@@ -11,7 +12,7 @@ through the qcom,sdhci-msm-v5 fallback.
  1 file changed, 1 insertion(+)
 
 diff --git a/Documentation/devicetree/bindings/mmc/qcom,sdhci-msm.yaml b/Documentation/devicetree/bindings/mmc/qcom,sdhci-msm.yaml
-index bd558a11b792..58193d3a37a3 100644
+index b3fcc16..c8c396a 100644
 --- a/Documentation/devicetree/bindings/mmc/qcom,sdhci-msm.yaml
 +++ b/Documentation/devicetree/bindings/mmc/qcom,sdhci-msm.yaml
 @@ -57,6 +57,7 @@ properties:

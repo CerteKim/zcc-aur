@@ -1,7 +1,8 @@
-From f96c508b4b27ffd52e7978a1bb131546358057c1 Mon Sep 17 00:00:00 2001
+From 030f193961f8dc30de48e8d12aacee9e6d032a07 Mon Sep 17 00:00:00 2001
 From: Stephan Gerhold <stephan@gerhold.net>
 Date: Mon, 12 Oct 2026 17:53:21 +0800
-Subject: [PATCH] firmware: qcom: tzmem: use self-owner SHM bridge bits in EL2
+Subject: [PATCH 35/49] firmware: qcom: tzmem: use self-owner SHM bridge bits
+ in EL2
 
 The SHM bridge needs a different set of bits (the "self owner" bits) when
 Linux is running as the hypervisor in EL2.  Make the SHM bridge (and SCM
@@ -33,10 +34,10 @@ Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
  3 files changed, 31 insertions(+), 4 deletions(-)
 
 diff --git a/Documentation/devicetree/bindings/firmware/qcom,scm.yaml b/Documentation/devicetree/bindings/firmware/qcom,scm.yaml
-index 25f62ba..55b4d56 100644
+index 037d4ad..9595585 100644
 --- a/Documentation/devicetree/bindings/firmware/qcom,scm.yaml
 +++ b/Documentation/devicetree/bindings/firmware/qcom,scm.yaml
-@@ -113,6 +113,14 @@ properties:
+@@ -115,6 +115,14 @@ properties:
        Phandle to the memory region reserved for the shared memory bridge to TZ.
      maxItems: 1
  
@@ -52,10 +53,10 @@ index 25f62ba..55b4d56 100644
      description:
        Indicates that the SDI (Secure Debug Image) has been enabled by TZ
 diff --git a/drivers/firmware/qcom/qcom_tzmem.c b/drivers/firmware/qcom/qcom_tzmem.c
-index 0635cbe..bc9e699 100644
+index f926c1f..1a0a74d 100644
 --- a/drivers/firmware/qcom/qcom_tzmem.c
 +++ b/drivers/firmware/qcom/qcom_tzmem.c
-@@ -71,9 +71,12 @@ static void qcom_tzmem_cleanup_area(struct qcom_tzmem_area *area)
+@@ -72,9 +72,12 @@ static void qcom_tzmem_cleanup_area(struct qcom_tzmem_area *area)
  #include <linux/firmware/qcom/qcom_scm.h>
  #include <linux/of.h>
  
@@ -68,7 +69,7 @@ index 0635cbe..bc9e699 100644
  
  /* List of machines that are known to not support SHM bridge correctly. */
  static const char *const qcom_tzmem_blacklist[] = {
-@@ -91,9 +94,15 @@ static int qcom_tzmem_init(void)
+@@ -92,9 +95,15 @@ static int qcom_tzmem_init(void)
  	const char *const *platform;
  	int ret;
  
@@ -87,7 +88,7 @@ index 0635cbe..bc9e699 100644
  	}
  
  	ret = qcom_scm_shm_bridge_enable(qcom_tzmem_dev);
-@@ -125,6 +134,7 @@ static int qcom_tzmem_init(void)
+@@ -126,6 +135,7 @@ static int qcom_tzmem_init(void)
  int qcom_tzmem_shm_bridge_create(phys_addr_t paddr, size_t size, u64 *handle)
  {
  	u64 pfn_and_ns_perm, ipfn_and_s_perm, size_and_flags;
@@ -95,7 +96,7 @@ index 0635cbe..bc9e699 100644
  	int ret;
  
  	if (!qcom_tzmem_using_shm_bridge)
-@@ -134,8 +144,14 @@ int qcom_tzmem_shm_bridge_create(phys_addr_t paddr, size_t size, u64 *handle)
+@@ -135,8 +145,14 @@ int qcom_tzmem_shm_bridge_create(phys_addr_t paddr, size_t size, u64 *handle)
  	ipfn_and_s_perm = paddr | QCOM_SCM_PERM_RW;
  	size_and_flags = size | (1 << QCOM_SHM_BRIDGE_NUM_VM_SHIFT);
  
@@ -123,5 +124,3 @@ index 0d29d8d..776d2ca 100644
 +#define QCOM_SCM_VMID_SELF_OWNER	0xffffffff
 +
  #endif
--- 
-2.56.0

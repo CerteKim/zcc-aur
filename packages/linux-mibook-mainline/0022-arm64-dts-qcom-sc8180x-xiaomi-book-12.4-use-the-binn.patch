@@ -1,8 +1,8 @@
-From 4cea9c4e830f2f9d0b1025422f5f89aff995a36e Mon Sep 17 00:00:00 2001
+From 4f8ff9c74e07c75b8e112fbac42461faf82f2cfa Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Thu, 8 Oct 2026 17:25:54 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: use the binned
- GPU DVFS profile
+Subject: [PATCH 22/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: use the
+ binned GPU DVFS profile
 
 sc8180x.dtsi carries the stock SC8180X GPU OPP set (177/256/315/405/461/
 500/514 MHz on LOW_SVS..TURBO_L1).  The part on this board is binned
@@ -32,10 +32,10 @@ the 670 MHz profile on this machine.
  1 file changed, 49 insertions(+), 11 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-index 5a6005c70773..4b778dc7d247 100644
+index 4ba88bb..9ca69b4 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-@@ -1497,25 +1497,58 @@
+@@ -1480,25 +1480,58 @@ volume_up_6_default_state: volume-up-6-default-state {
  };
  
  /*
@@ -105,7 +105,7 @@ index 5a6005c70773..4b778dc7d247 100644
  	opp-530000000 {
  		opp-hz = /bits/ 64 <530000000>;
  		opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
-@@ -1526,6 +1559,11 @@
+@@ -1509,6 +1542,11 @@ opp-595000000 {
  		opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
  	};
  

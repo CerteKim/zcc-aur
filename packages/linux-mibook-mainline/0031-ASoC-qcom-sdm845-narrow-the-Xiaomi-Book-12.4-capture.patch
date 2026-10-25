@@ -1,8 +1,8 @@
-From 2b87677043e097d21d97867232ca9a24e6ac267e Mon Sep 17 00:00:00 2001
+From 87cd8eadf231d8e00f41b4f5e04053fb3d15e904 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Sat, 10 Oct 2026 17:36:32 +0800
-Subject: [PATCH] ASoC: qcom: sdm845: narrow the Xiaomi Book 12.4 capture front
- end to S16_LE
+Subject: [PATCH 31/49] ASoC: qcom: sdm845: narrow the Xiaomi Book 12.4 capture
+ front end to S16_LE
 
 Capture of the built-in microphone through a session (PipeWire) returned
 constant, per-channel-independent white noise while arecord on the same
@@ -36,10 +36,10 @@ audio, ~1 means misread noise):
  1 file changed, 21 insertions(+), 3 deletions(-)
 
 diff --git a/sound/soc/qcom/sdm845.c b/sound/soc/qcom/sdm845.c
-index 2f52d8de23ad..be1ad0226fc2 100644
+index dbc13d2..88589ab 100644
 --- a/sound/soc/qcom/sdm845.c
 +++ b/sound/soc/qcom/sdm845.c
-@@ -552,7 +552,26 @@ static int sdm845_snd_hw_free(struct snd_pcm_substream *substream)
+@@ -551,7 +551,26 @@ static int sdm845_snd_hw_free(struct snd_pcm_substream *substream)
   * Pinning the backend (sdm845_be_hw_params_fixup) is not enough on its own:
   * the front ends advertise S16/S24/S32 and ACP picks S24_LE from that, so
   * every player still landed on the quiet path.  Narrow the front end too.
@@ -67,7 +67,7 @@ index 2f52d8de23ad..be1ad0226fc2 100644
   */
  static int sdm845_fe_startup(struct snd_pcm_substream *substream)
  {
-@@ -560,8 +579,7 @@ static int sdm845_fe_startup(struct snd_pcm_substream *substream)
+@@ -559,8 +578,7 @@ static int sdm845_fe_startup(struct snd_pcm_substream *substream)
  	struct sdm845_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
  	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
  

@@ -1,8 +1,8 @@
-From d367cf47a8ecf3d2f95c9344dd7da913ef91341d Mon Sep 17 00:00:00 2001
+From 0f0c3079b560b3a407a4b7d8a92fda7aff9687da Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:05 +0800
-Subject: [PATCH] ASoC: codecs: wsa881x: keep the user PA gain across DAPM
- power-up
+Subject: [PATCH 11/49] ASoC: codecs: wsa881x: keep the user PA gain across
+ DAPM power-up
 
 The SoundWire device is reset on every DAPM power-up, which drops the
 "PA Volume" the user set back to the driver default.  Save the gain
@@ -13,7 +13,7 @@ change survives a playback pause instead of jumping back to full scale.
  1 file changed, 25 insertions(+)
 
 diff --git a/sound/soc/codecs/wsa881x.c b/sound/soc/codecs/wsa881x.c
-index 5174614c3e83..8e3e0f6a3725 100644
+index 47ac3e4..31dcd2a 100644
 --- a/sound/soc/codecs/wsa881x.c
 +++ b/sound/soc/codecs/wsa881x.c
 @@ -914,9 +914,24 @@ static int wsa881x_spkr_pa_event(struct snd_soc_dapm_widget *w,

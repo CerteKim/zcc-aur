@@ -1,7 +1,7 @@
-From b307a4509e621a988d17d92ef08696f22e4639b9 Mon Sep 17 00:00:00 2001
+From 741fd2c1e435d114875174a514571e8b1243b328 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:03 +0800
-Subject: [PATCH] clk: qcom: videocc-sm8150: match qcom,sc8180x-videocc
+Subject: [PATCH 08/49] clk: qcom: videocc-sm8150: match qcom,sc8180x-videocc
 
 SC8180X shares the SM8150 VIDEOCC layout (the IRIS core clocks, the venus
 and vcodec0 GDSCs and the MVSC reset) and its device tree has carried the
@@ -12,7 +12,7 @@ only matched the SM8150 string, so nothing bound.
  1 file changed, 9 insertions(+)
 
 diff --git a/drivers/clk/qcom/videocc-sm8150.c b/drivers/clk/qcom/videocc-sm8150.c
-index 3024f6fc89c8..c96c37c4d4df 100644
+index 3024f6f..c96c37c 100644
 --- a/drivers/clk/qcom/videocc-sm8150.c
 +++ b/drivers/clk/qcom/videocc-sm8150.c
 @@ -234,6 +234,15 @@ static const struct qcom_cc_desc video_cc_sm8150_desc = {

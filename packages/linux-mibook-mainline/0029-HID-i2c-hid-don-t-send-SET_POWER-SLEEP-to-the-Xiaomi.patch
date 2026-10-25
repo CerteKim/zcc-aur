@@ -1,8 +1,8 @@
-From 1ccd0d5ab7daca6e6e59c70e276b1e16d7ff8b8f Mon Sep 17 00:00:00 2001
+From f230c923144060dcce14cb9d74862930086a56ab Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Fri, 9 Oct 2026 10:11:49 +0800
-Subject: [PATCH] HID: i2c-hid: don't send SET_POWER(SLEEP) to the Xiaomi Book
- S 12.4 touchscreen
+Subject: [PATCH 29/49] HID: i2c-hid: don't send SET_POWER(SLEEP) to the Xiaomi
+ Book S 12.4 touchscreen
 
 The Himax HIMX1234 (HID 4858:121a, on QUP0 SE1) NAKs SET_POWER(SLEEP).
 The abort that the GENI I2C driver then runs leaves that serial engine
@@ -24,12 +24,12 @@ Same treatment as the Cirque 1063, which NAKs the command too.
  2 files changed, 14 insertions(+)
 
 diff --git a/drivers/hid/hid-ids.h b/drivers/hid/hid-ids.h
-index 1059922baaac..c35cc62935e5 100644
+index cb7f16d..91a94de 100644
 --- a/drivers/hid/hid-ids.h
 +++ b/drivers/hid/hid-ids.h
-@@ -335,6 +335,9 @@
- #define I2C_VENDOR_ID_CIRQUE           0x0488
+@@ -340,6 +340,9 @@
  #define I2C_PRODUCT_ID_CIRQUE_1063     0x1063
+ #define I2C_PRODUCT_ID_CIRQUE_D0C1     0xD0C1
  
 +#define I2C_VENDOR_ID_HIMAX		0x4858
 +#define I2C_DEVICE_ID_HIMAX_HIMX1234	0x121a
@@ -38,10 +38,10 @@ index 1059922baaac..c35cc62935e5 100644
  #define USB_DEVICE_ID_CJTOUCH_MULTI_TOUCH_0020	0x0020
  #define USB_DEVICE_ID_CJTOUCH_MULTI_TOUCH_0040	0x0040
 diff --git a/drivers/hid/i2c-hid/i2c-hid-core.c b/drivers/hid/i2c-hid/i2c-hid-core.c
-index 3adb16366e93..ee519a48adb8 100644
+index a61fd1d..8989492 100644
 --- a/drivers/hid/i2c-hid/i2c-hid-core.c
 +++ b/drivers/hid/i2c-hid/i2c-hid-core.c
-@@ -151,6 +151,17 @@ static const struct i2c_hid_quirks {
+@@ -155,6 +155,17 @@ static const struct i2c_hid_quirks {
  		 I2C_HID_QUIRK_DELAY_WAKEUP_AFTER_RESUME },
  	{ I2C_VENDOR_ID_BLTP, I2C_PRODUCT_ID_BLTP7853,
  		I2C_HID_QUIRK_NO_IRQ_AFTER_RESET },

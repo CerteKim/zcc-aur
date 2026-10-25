@@ -1,7 +1,8 @@
-From 2060ca871b79d893647cefb6fced90baea184c45 Mon Sep 17 00:00:00 2001
+From 8f9a2de39d92fc81b0d5b5fe0f9ee1ec41927337 Mon Sep 17 00:00:00 2001
 From: Roman Demidov <roman.demidov.nn@gmail.com>
 Date: Thu, 8 Oct 2026 14:34:57 +0800
-Subject: [PATCH] drm/msm/a6xx: check pm_runtime_resume_and_get() during resume
+Subject: [PATCH 21/49] drm/msm/a6xx: check pm_runtime_resume_and_get() during
+ resume
 
 The return values of pm_runtime_resume_and_get() calls in a6xx_pm_resume()
 are not checked, which can lead to hardware access on suspended devices
@@ -26,10 +27,10 @@ Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
  1 file changed, 24 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
-index dad6bc5cc014..b723c87d8481 100644
+index c54da29..5d40f12 100644
 --- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
-@@ -2172,43 +2172,50 @@ static int a6xx_pm_resume(struct msm_gpu *gpu)
+@@ -2183,43 +2183,50 @@ static int a6xx_pm_resume(struct msm_gpu *gpu)
  	opp = dev_pm_opp_find_freq_ceil(&gpu->pdev->dev, &freq);
  	if (IS_ERR(opp)) {
  		ret = PTR_ERR(opp);

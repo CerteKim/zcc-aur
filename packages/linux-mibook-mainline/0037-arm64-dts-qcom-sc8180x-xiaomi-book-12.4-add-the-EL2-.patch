@@ -1,7 +1,7 @@
-From 693473c8c9a34cc90bd30d2212c6f865d0c8dfe4 Mon Sep 17 00:00:00 2001
+From 32fa0225b168337701df3481c0993c01bddc7920 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Tue, 13 Oct 2026 13:27:49 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: add the EL2
+Subject: [PATCH 37/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: add the EL2
  devicetree overlay
 
 Qualcomm's hypervisor owns EL2 on this machine, so Linux normally runs in
@@ -33,10 +33,10 @@ Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
  create mode 100644 arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
 
 diff --git a/arch/arm64/boot/dts/qcom/Makefile b/arch/arm64/boot/dts/qcom/Makefile
-index f32e2f1..0ab70a4 100644
+index d732d14..9ecf855 100644
 --- a/arch/arm64/boot/dts/qcom/Makefile
 +++ b/arch/arm64/boot/dts/qcom/Makefile
-@@ -287,7 +287,8 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-idp2.dtb
+@@ -289,7 +289,8 @@ dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-idp2.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sc7280-crd-r3.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sc8180x-lenovo-flex-5g.dtb
  dtb-$(CONFIG_ARCH_QCOM)	+= sc8180x-primus.dtb
@@ -177,5 +177,3 @@ index 0000000..4bfea03
 +&{/soc@0/lmh@18358800} {
 +	status = "disabled";
 +};
--- 
-2.56.0

@@ -1,7 +1,7 @@
-From 4f9cb2d08a228861b6ce1453355efde2c55bc475 Mon Sep 17 00:00:00 2001
+From e630fd2dc5eb2b6fcfcad02522225d53fe55e802 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Tue, 13 Oct 2026 13:27:49 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x: add the APSS watchdog node
+Subject: [PATCH 36/49] arm64: dts: qcom: sc8180x: add the APSS watchdog node
 
 sc8180x is the one member of this SoC family whose device tree never got the
 APSS (KPSS) watchdog described -- sc7180, sc7280, sc8280xp, sm8150 and sm8250
@@ -25,7 +25,7 @@ Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
  1 file changed, 7 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x.dtsi b/arch/arm64/boot/dts/qcom/sc8180x.dtsi
-index f41f2bd..8819de8 100644
+index d2a2c4c..6ece30e 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sc8180x.dtsi
 @@ -4033,6 +4033,13 @@ apss_shared: mailbox@17c00000 {
@@ -42,5 +42,3 @@ index f41f2bd..8819de8 100644
  		timer@17c20000 {
  			compatible = "arm,armv7-timer-mem";
  			reg = <0x0 0x17c20000 0x0 0x1000>;
--- 
-2.56.0

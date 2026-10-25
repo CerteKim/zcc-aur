@@ -1,7 +1,7 @@
-From 115089e55e8611cb55f2ca1d2086c0732ca8ad02 Mon Sep 17 00:00:00 2001
+From 8c1eca04888d8e98e4a5a29c4b1616b11d2699eb Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Sat, 10 Oct 2026 17:36:32 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable the
+Subject: [PATCH 30/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable the
  built-in microphones
 
 The board's two microphones sit on the WCD9340's DMIC0/DMIC1 inputs (they
@@ -44,10 +44,10 @@ DC ~0).
  1 file changed, 57 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-index 93b743489ee4..a87e06227f8a 100644
+index 9c7ae36..4189166 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-@@ -32,9 +32,66 @@
+@@ -32,9 +32,66 @@ sound: sound {
  		compatible = "xiaomi,book-12.4-sndcard", "qcom,sdm845-sndcard";
  		model = "Xiaomi Book 12.4";
  

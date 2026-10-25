@@ -1,7 +1,7 @@
-From 961f511f5dae3cd4edce696313d7d290c5f10e73 Mon Sep 17 00:00:00 2001
+From 44cb92de1ee4ad4a1b0338f0e5d391cd9f7b07f3 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Sat, 10 Oct 2026 20:09:20 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: correct the
+Subject: [PATCH 32/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: correct the
  backlight PWM frequency
 
 The panel node declares the period the bootloader leaves in the PMC8180C
@@ -47,10 +47,10 @@ DIV_ROUND_UP(period, fls(period)) capped at 4096.
  1 file changed, 26 insertions(+), 6 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-index a87e06227f8a..3e769772a93b 100644
+index 4189166..51b3ee5 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-@@ -256,19 +256,39 @@
+@@ -247,19 +247,39 @@ volume-up-6 {
  
  	/*
  	 * Panel backlight: LPG channel 5 on the PMC8180C (register base 0xbd00,

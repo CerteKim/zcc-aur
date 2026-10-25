@@ -1,8 +1,8 @@
-From cfafc72f0962bf2d447b49725737133e88613af6 Mon Sep 17 00:00:00 2001
+From 7439ebdccb207b3fc8f263ed645116efbb595163 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Sat, 10 Oct 2026 21:40:53 +0800
-Subject: [PATCH] ASoC: qcom: sdm845: cap the Xiaomi Book 12.4 capture volume
- at 0 dB
+Subject: [PATCH 33/49] ASoC: qcom: sdm845: cap the Xiaomi Book 12.4 capture
+ volume at 0 dB
 
 "DEC0 Volume" is the WCD934x TX digital gain of the capture path (DMIC or
 AMIC -> ADC -> DEC0 -> SLIM TX0 -> MultiMedia2) and, like the RX digital
@@ -42,10 +42,10 @@ never raised it.
  1 file changed, 19 insertions(+)
 
 diff --git a/sound/soc/qcom/sdm845.c b/sound/soc/qcom/sdm845.c
-index be1ad0226fc2..76fa69e62ac5 100644
+index 88589ab..1e75fcd 100644
 --- a/sound/soc/qcom/sdm845.c
 +++ b/sound/soc/qcom/sdm845.c
-@@ -347,6 +347,25 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
+@@ -346,6 +346,25 @@ static int sdm845_dai_init(struct snd_soc_pcm_runtime *rtd)
  			snd_soc_limit_volume(card, "RX2 Digital Volume", 84);
  			snd_soc_limit_volume(card, "RX7 Digital Volume", 84);
  			snd_soc_limit_volume(card, "RX8 Digital Volume", 84);

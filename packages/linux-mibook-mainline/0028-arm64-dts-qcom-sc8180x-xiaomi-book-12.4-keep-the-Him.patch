@@ -1,8 +1,8 @@
-From 85dd3138874307bb9a3e50f9a47facdd15f64ace Mon Sep 17 00:00:00 2001
+From ae16db958b95f673b4cd84a1197fa21423806f02 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Fri, 9 Oct 2026 08:57:40 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the Himax
- touch powered across suspend
+Subject: [PATCH 28/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the
+ Himax touch powered across suspend
 
 The HIMX1234 touch controller (hid-over-i2c 4858:121A on QUP0 SE1) does not
 survive the regulator power cycle that i2c-hid performs around system suspend.
@@ -28,10 +28,10 @@ touching the panel will also wake the machine.
  1 file changed, 25 insertions(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-index c5ce108ffb12..93b743489ee4 100644
+index 70470c4..9c7ae36 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-@@ -644,6 +644,31 @@
+@@ -635,6 +635,31 @@ touchscreen@4f {
  		vddl-supply = <&vreg_l12e_1p8>;
  		post-power-on-delay-ms = <200>;
  

@@ -1,8 +1,8 @@
-From 6053783458f12b11f193b8dfdb98f2fe962925cc Mon Sep 17 00:00:00 2001
+From eda55061a3c9ba6e1ed2f461f2583ae3b17e4a0b Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Thu, 8 Oct 2026 18:58:40 +0800
-Subject: [PATCH] drm/msm/a6xx: only register the GMU debug HFI queue where it
- exists
+Subject: [PATCH 24/49] drm/msm/a6xx: only register the GMU debug HFI queue
+ where it exists
 
 61957ab99d8c ("drm/msm/a6xx: Add support for Debug HFI Q") appends a third
 queue to the HFI queue table and advertises it with
@@ -32,7 +32,7 @@ can never be advertised.
  1 file changed, 21 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
-index 186a73c0b99c..22e9d8e1a7f6 100644
+index 186a73c..22e9d8e 100644
 --- a/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
 +++ b/drivers/gpu/drm/msm/adreno/a6xx_hfi.c
 @@ -1058,6 +1058,8 @@ static void a6xx_hfi_queue_init(struct a6xx_hfi_queue *queue,

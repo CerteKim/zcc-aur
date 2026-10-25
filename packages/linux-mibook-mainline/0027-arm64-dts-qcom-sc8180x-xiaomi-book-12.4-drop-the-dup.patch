@@ -1,7 +1,7 @@
-From 8cfe36b8e29ac69e3c6ae37f5949209c16f09fe7 Mon Sep 17 00:00:00 2001
+From 2c96471eb48f91122f1362e4b05d70ae285481b4 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Fri, 9 Oct 2026 00:18:56 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the
+Subject: [PATCH 27/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the
  duplicate PCIe2 PERST#
 
 PERST# of the NVMe controller (pcie2@1c18000) is described twice: the
@@ -36,10 +36,10 @@ firmware and is not exposed in ACPI.
  1 file changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-index 4b778dc7d247..c5ce108ffb12 100644
+index 9ca69b4..70470c4 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-@@ -771,7 +771,11 @@
+@@ -762,7 +762,11 @@ &edp_phy {
  // Both PCIE2 and PCIE3 is dectected on Windows,
  // Lets enable them.
  
@@ -52,7 +52,7 @@ index 4b778dc7d247..c5ce108ffb12 100644
  &pcie2 {
  	interrupts = <GIC_SPI 672 IRQ_TYPE_LEVEL_HIGH>,
  		     <GIC_SPI 671 IRQ_TYPE_LEVEL_HIGH>,
-@@ -790,8 +794,6 @@
+@@ -781,8 +785,6 @@ &pcie2 {
  			  "msi6",
  			  "msi7";
  

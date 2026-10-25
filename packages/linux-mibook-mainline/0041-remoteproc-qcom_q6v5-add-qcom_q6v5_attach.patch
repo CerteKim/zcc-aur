@@ -1,7 +1,7 @@
-From 8b8fb6a16c56418c4cc322432978b55740d0cbb7 Mon Sep 17 00:00:00 2001
+From d606a017e1866481f619f59659a73864db359d95 Mon Sep 17 00:00:00 2001
 From: Stephan Gerhold <stephan.gerhold@linaro.org>
 Date: Tue, 13 Oct 2026 18:17:30 +0800
-Subject: [PATCH] remoteproc: qcom_q6v5: add qcom_q6v5_attach()
+Subject: [PATCH 41/49] remoteproc: qcom_q6v5: add qcom_q6v5_attach()
 
 Implement qcom_q6v5_attach(), which can be used by q6v5 remoteproc drivers to
 attach to a remoteproc that is already running during boot. It shares the
@@ -19,12 +19,12 @@ q6v5_handover_irq_enable() so the enable count stays balanced.
 Signed-off-by: Stephan Gerhold <stephan.gerhold@linaro.org>
 Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 ---
- drivers/remoteproc/qcom_q6v5.c | 70 +++++++++++++++++++++++++++++-----
+ drivers/remoteproc/qcom_q6v5.c | 60 ++++++++++++++++++++++++++++++----
  drivers/remoteproc/qcom_q6v5.h |  1 +
- 2 files changed, 62 insertions(+), 9 deletions(-)
+ 2 files changed, 54 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/remoteproc/qcom_q6v5.c b/drivers/remoteproc/qcom_q6v5.c
-index f4b4e6b..7a90e3d 100644
+index ed518d2..4a0130f 100644
 --- a/drivers/remoteproc/qcom_q6v5.c
 +++ b/drivers/remoteproc/qcom_q6v5.c
 @@ -70,6 +70,34 @@ static void q6v5_handover_irq_disable(struct qcom_q6v5 *q6v5, bool sync)
@@ -111,23 +111,6 @@ index f4b4e6b..7a90e3d 100644
  
  /**
   * qcom_q6v5_unprepare() - unprepare the qcom_q6v5 context after stop
-@@ -244,8 +290,14 @@ int qcom_q6v5_request_stop(struct qcom_q6v5 *q6v5, struct qcom_sysmon *sysmon)
- 
- 	q6v5->running = false;
- 
--	/* Don't perform SMP2P dance if remote isn't running */
--	if (q6v5->rproc->state != RPROC_RUNNING || qcom_sysmon_shutdown_acked(sysmon))
-+	/*
-+	 * Don't perform the SMP2P dance if the remote processor already
-+	 * crashed, or if it was shut down through sysmon already. This also
-+	 * covers RPROC_ATTACHED/RPROC_DETACHED, where the remoteproc was
-+	 * started by the boot firmware and still has to be stopped cleanly
-+	 * through the stop bit.
-+	 */
-+	if (q6v5->rproc->state == RPROC_CRASHED || qcom_sysmon_shutdown_acked(sysmon))
- 		return 0;
- 
- 	qcom_smem_state_update_bits(q6v5->state,
 diff --git a/drivers/remoteproc/qcom_q6v5.h b/drivers/remoteproc/qcom_q6v5.h
 index 6a2aa6c..1b48f8d 100644
 --- a/drivers/remoteproc/qcom_q6v5.h
@@ -140,6 +123,3 @@ index 6a2aa6c..1b48f8d 100644
  int qcom_q6v5_unprepare(struct qcom_q6v5 *q6v5);
  int qcom_q6v5_request_stop(struct qcom_q6v5 *q6v5, struct qcom_sysmon *sysmon);
  int qcom_q6v5_wait_for_start(struct qcom_q6v5 *q6v5, int timeout);
--- 
-2.56.0
-

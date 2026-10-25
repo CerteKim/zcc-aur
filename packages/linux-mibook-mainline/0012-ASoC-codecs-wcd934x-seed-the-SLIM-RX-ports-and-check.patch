@@ -1,7 +1,7 @@
-From d10951b834f041b32c42977c7916dc928c8a970f Mon Sep 17 00:00:00 2001
+From bbfb9b2b1c5f55856f06f81cd6d589b664524c58 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Wed, 7 Oct 2026 22:30:05 +0800
-Subject: [PATCH] ASoC: codecs: wcd934x: seed the SLIM RX ports and check
+Subject: [PATCH 12/49] ASoC: codecs: wcd934x: seed the SLIM RX ports and check
  stream errors
 
 The Xiaomi Book 12.4 has no UCM profile that selects the SLIM_RX DAPM
@@ -18,7 +18,7 @@ error instead of ignoring the result.
  1 file changed, 57 insertions(+), 6 deletions(-)
 
 diff --git a/sound/soc/codecs/wcd934x.c b/sound/soc/codecs/wcd934x.c
-index bc41a1466c70..b7788f24d665 100644
+index caca5cc..e0a0f11 100644
 --- a/sound/soc/codecs/wcd934x.c
 +++ b/sound/soc/codecs/wcd934x.c
 @@ -58,6 +58,11 @@
@@ -33,7 +33,7 @@ index bc41a1466c70..b7788f24d665 100644
  /* Only valid for 9.6 MHz mclk */
  #define WCD9XXX_DMIC_SAMPLE_RATE_2P4MHZ 2400000
  #define WCD9XXX_DMIC_SAMPLE_RATE_4P8MHZ 4800000
-@@ -1700,6 +1705,25 @@ static int wcd934x_slim_set_hw_params(struct wcd934x_codec *wcd,
+@@ -1695,6 +1700,25 @@ static int wcd934x_slim_set_hw_params(struct wcd934x_codec *wcd,
  	u16 payload = 0;
  	int ret, i;
  
@@ -59,7 +59,7 @@ index bc41a1466c70..b7788f24d665 100644
  	cfg->ch_count = 0;
  	cfg->direction = direction;
  	cfg->port_mask = 0;
-@@ -1875,6 +1899,7 @@ static int wcd934x_trigger(struct snd_pcm_substream *substream, int cmd,
+@@ -1870,6 +1894,7 @@ static int wcd934x_trigger(struct snd_pcm_substream *substream, int cmd,
  	struct wcd_slim_codec_dai_data *dai_data;
  	struct wcd934x_codec *wcd;
  	struct slim_stream_config *cfg;
@@ -67,7 +67,7 @@ index bc41a1466c70..b7788f24d665 100644
  
  	wcd = snd_soc_component_get_drvdata(dai->component);
  
-@@ -1885,14 +1910,26 @@ static int wcd934x_trigger(struct snd_pcm_substream *substream, int cmd,
+@@ -1880,14 +1905,26 @@ static int wcd934x_trigger(struct snd_pcm_substream *substream, int cmd,
  	case SNDRV_PCM_TRIGGER_RESUME:
  	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
  		cfg = &dai_data->sconfig;
@@ -98,7 +98,7 @@ index bc41a1466c70..b7788f24d665 100644
  		break;
  	default:
  		break;
-@@ -3331,8 +3368,22 @@ static int slim_rx_mux_put(struct snd_kcontrol *kc,
+@@ -3319,8 +3356,22 @@ static int slim_rx_mux_put(struct snd_kcontrol *kc,
  			list_add_tail(&wcd->rx_chs[port_id].list,
  				      &wcd->dai[aif_id].slim_ch_list);
  		} else {

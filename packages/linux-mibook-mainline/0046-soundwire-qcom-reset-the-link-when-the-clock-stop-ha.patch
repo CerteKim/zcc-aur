@@ -1,8 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From fb1be924c9dfaada40603a44087ca797932d6a4a Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Sun, 18 Oct 2026 20:42:00 +0800
-Subject: [PATCH] soundwire: qcom: reset the link when the clock-stop handshake
- fails
+Subject: [PATCH 46/49] soundwire: qcom: reset the link when the clock-stop
+ handshake fails
 
 The WCD9340's SoundWire master stops the bus clock whenever the last user
 goes idle, and the two WSA881x amplifiers acknowledge that handshake only
@@ -34,15 +34,15 @@ master already takes when a Slave asks for clock-stop mode 1, and it
 leaves the amplifiers attached again on the next open.  The fallback also
 covers a failed exit from clock stop on resume, which used to be logged
 and ignored while the bus stayed wedged.
-
 ---
- drivers/soundwire/qcom.c | 85 ++++++++++++++++++++++++++++++++++++------------
+ drivers/soundwire/qcom.c | 85 +++++++++++++++++++++++++++-------------
  1 file changed, 57 insertions(+), 28 deletions(-)
 
 diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
+index c1ef3cc..640f6d5 100644
 --- a/drivers/soundwire/qcom.c
 +++ b/drivers/soundwire/qcom.c
-@@ -232,6 +232,12 @@
+@@ -231,6 +231,12 @@ struct qcom_swrm_ctrl {
  	u32 slave_status;
  	u32 wr_fifo_depth;
  	bool clock_stop_not_supported;
@@ -55,7 +55,7 @@ diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
  };
  
  struct qcom_swrm_data {
-@@ -1842,23 +1848,7 @@
+@@ -1860,23 +1866,7 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
  
  	clk_prepare_enable(ctrl->hclk);
  
@@ -80,7 +80,7 @@ diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
  		reset_control_reset(ctrl->audio_cgcr);
  
  		if (ctrl->version == SWRM_VERSION_1_7_0) {
-@@ -1888,10 +1878,38 @@
+@@ -1906,10 +1896,38 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
  			dev_err(ctrl->dev, "link failed to connect\n");
  
  		ret = sdw_bus_exit_clk_stop(&ctrl->bus);
@@ -121,7 +121,7 @@ diff --git a/drivers/soundwire/qcom.c b/drivers/soundwire/qcom.c
  	return 0;
  }
  
-@@ -1910,17 +1928,28 @@
+@@ -1928,17 +1946,28 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
  					ctrl->intr_mask);
  		ctrl->reg_write(ctrl, ctrl->reg_layout[SWRM_REG_INTERRUPT_CPU_EN],
  				ctrl->intr_mask);

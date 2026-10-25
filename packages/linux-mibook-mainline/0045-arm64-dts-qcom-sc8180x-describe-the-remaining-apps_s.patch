@@ -1,8 +1,8 @@
-From 73a6648a2d2d92d9b5842d2881a259a626e1df52 Mon Sep 17 00:00:00 2001
+From 4a2eed2fbe639b0d9c628f4532514a4fc0201595 Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Thu, 15 Oct 2026 18:45:58 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x: describe the remaining apps_smmu
- context interrupts
+Subject: [PATCH 45/49] arm64: dts: qcom: sc8180x: describe the remaining
+ apps_smmu context interrupts
 
 The vendor IORT (matching the firmware's own devicetree, which lists the first
 106 of them) describes 128 context interrupts for the APPS SMMU, in the same
@@ -72,7 +72,7 @@ index 3cf565e..b930e2c 100644
  &remoteproc_adsp {
  	qcom,broken-reset;
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x.dtsi b/arch/arm64/boot/dts/qcom/sc8180x.dtsi
-index 8819de8..c610c58 100644
+index 6ece30e..f3d19a8 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x.dtsi
 +++ b/arch/arm64/boot/dts/qcom/sc8180x.dtsi
 @@ -3978,7 +3978,28 @@ apps_smmu: iommu@15000000 {
@@ -105,6 +105,3 @@ index 8819de8..c610c58 100644
  			dma-coherent;
  		};
  
--- 
-2.56.0
-

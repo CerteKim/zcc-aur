@@ -1,8 +1,8 @@
-From 20766a34807e3438be6d9f3dc2016d49b2c37277 Mon Sep 17 00:00:00 2001
+From 280b6189305ed7dadffbdc5c8ee0b9858d25b49d Mon Sep 17 00:00:00 2001
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Tue, 13 Oct 2026 18:17:31 +0800
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: attach to the
- DSPs in EL2
+Subject: [PATCH 43/49] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: attach to
+ the DSPs in EL2
 
 The ADSP, CDSP and SLPI are started and owned by the firmware. In EL2 the PAS
 reset sequence is not available, so Linux can authenticate a firmware image but
@@ -68,6 +68,3 @@ index 4bfea03..3cf565e 100644
  };
  
  &{/pmic-glink} {
--- 
-2.56.0
-
