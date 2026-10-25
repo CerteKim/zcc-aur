@@ -228,7 +228,7 @@ udevadm info /sys/class/input/event4 | grep INTEGRATION   # 应为 internal
 
 | 包 | 内容 |
 |---|---|
-| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.2.tar.xz` + 本目录里 54 个补丁文件（`git format-patch` 的产物）。不带 linux-surface 栈、不带 parked 的 IRIS/VPU 代码。 |
+| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.2.tar.xz` + 本目录里 52 个补丁文件（`git format-patch` 的产物）。不带 linux-surface 栈、不带 parked 的 IRIS/VPU 代码。 |
 | **`ra9530-dkms`** | RA9530 磁吸笔充电器驱动（DKMS，`arch=any`）。装完由 DKMS 为当前内核构建；只装驱动源码，**不改动 `/boot`** —— 设备树节点由内核包的 DTS 提供。 |
 | **`panel-himax-hx83121a-dkms`** | Himax HX83121A 面板驱动（DKMS，`arch=any`）。**可选**：内核包自带的那份仍会装上并生效，装本包只是为了改 DSC/时序**不用重编内核**。 |
 | **`xiaomi-book-12.4-firmware`** | 厂商固件：ADSP / CDSP / SLPI / MPSS(no-modem) / GPU-zap / WLAN / venus / Adreno 680，外加 `*.jsn` 加载器元数据；**以及把固件放进 initramfs 的 mkinitcpio hook**。这些固件**不在 `linux-firmware` 里**，是从本机 Windows 分区提取的。 |
@@ -385,17 +385,6 @@ gpg --detach-sign --use-agent repo/zcc-aur.db.tar.gz
 * **屏幕自动旋转还有一个 GNOME 侧的坑**：mutter 在登录时可能不去认领加速度计
   （mutter#4931），表现为 `HasAccelerometer=true` 但屏幕永不旋转。这属于用户会话
   配置，仓库不接管。
-* **USB-C 的 HDMI/DP 输出（7.2-18 恢复已验证的 live helper）**。7.2-18 起
-  回到 7.2-9/7.2-11 真正点亮过外屏的 AP 侧 helper：直接设置 SBU/QMP mux，
-  SBU 的 SEL 极性相对 QMP 反相（`sbu_select_inverted=1`），pin assignment 用 D，
-  通过 `msm_dp_display_sink_present()` 读 AUX sink count，只在插入/拔出跳变时
-  注入 HPD；`modules-load.d` 恢复开机自动加载。
-  7.2-16 的标准 altmode 重写丢掉了 SBU 反相、pin D 和 altmode unbind，AUX
-  一直 `-110`，所以那版不亮；不是 Linux 无法点亮。Windows 的
-  `USBC000._DSM`→`ABD` 只是让 PMIC 自己切 SS mux 的另一条路，Linux 够不到，
-  但不是唯一方法。
-  这仍是平台 workaround：suspend/replug 需要实测；helper 加载期间该口
-  USB3 SuperSpeed 可能掉到 USB2。
 
 ---
 

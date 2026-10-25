@@ -1,7 +1,7 @@
 From 0452cf696ae73fadf68fcf495c87bca2a47ac9da Mon Sep 17 00:00:00 2001
 From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
 Date: Sat, 24 Oct 2026 22:48:25 +0800
-Subject: [PATCH 6/6] power: supply: qcom_battmgr: match the battery chemistry
+Subject: [PATCH] power: supply: qcom_battmgr: match the battery chemistry
  case-insensitively
 
 ---

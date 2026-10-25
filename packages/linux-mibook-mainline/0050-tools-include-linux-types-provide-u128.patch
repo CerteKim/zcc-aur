@@ -1,7 +1,7 @@
 From b25ca2f6458c40fe623273b2d19fc057a8cc9a1c Mon Sep 17 00:00:00 2001
 From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
 Date: Sat, 24 Oct 2026 22:48:24 +0800
-Subject: [PATCH 4/6] tools: include: linux/types.h: provide __s128/__u128
+Subject: [PATCH] tools: include: linux/types.h: provide __s128/__u128
 
 ---
  tools/include/linux/types.h | 11 +++++++++++
