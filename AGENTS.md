@@ -42,7 +42,7 @@ packages/<pkgname>/       每个包一个目录，makepkg 在这里跑
   PKGBUILD
   *.patch                 iio-sensor-proxy-ssc / rmtfs / linux-mibook-mainline
   *.install               pacman 钩子（提示、DKMS 重建、disable 单元）
-  0001..0049-*.patch      linux-mibook-mainline 的补丁集（平铺）
+  0001..0050-*.patch      linux-mibook-mainline 的补丁集（平铺）
   base.config             linux-mibook-mainline：ALARM bring-up 配置
   xiaomi-only.config      在其上的精简片段（含两个不能删的选项，见 §5）
 scripts/
@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 49 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 50 个补丁，
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -156,6 +156,7 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0047 | `tools: include: linux/types.h: provide __s128/__u128`。宿主 linux-api-headers 7.3 的 `asm/ptrace.h` 用了 `__u128`，而 tools 的 `linux/types.h` 遮蔽宿主同名头且没有这个 typedef；libbpf 的 `usdt.c` 一 include `linux/ptrace.h` 就报 `unknown type name '__u128'`，`resolve_btfids` 编不出来，`CONFIG_DEBUG_INFO_BTF=y` 的 cleanbuild 直接失败。补上内核 UAPI 同款 typedef（`__SIZEOF_INT128__` 保护）。 |
 | 0048 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: drop the ramoops node`。DTS 的 `ramoops@a0500000` 每次启动四个 zone 都报 `uncorrectable error in header`，1 MiB 保留区只换来日志噪声；删掉节点，连带去掉只为它加的 `PSTORE_CONSOLE`/`PSTORE_RAM` 覆盖。 |
 | 0049 | `power: supply: qcom_battmgr: match the battery chemistry case-insensitively`。`battery_chemistry` 是 4 字节定宽、无 NUL 的字段；本机固件报 `"Lion"`，而驱动拿 `BATTMGR_CHEMISTRY_LEN`（4）去比全大写 `"LIO"`，所以 `technology` 一直是 `Unknown`，每次 BAT_INFO 刷新都打一条 `Unknown battery technology 'Lion'`。改成只比前 3 个有效字符并忽略大小写（`LIP`/`LiP` 两种写法随之合并）。上游后来只修了长度 4→3、没管大小写，跟进新基线时注意合并。 |
+| 0050 | `soc: qcom: rpmh-rsc: Skip read requests on unsupported platforms`。SC8180X 的 AOSS 不回应 RPMh read：7.3 新增的 regulator 读回会占住 ACTIVE TCS，之后所有写请求都等不到响应，表现为 `qcom-rpmh-regulator ... failed to read VOLTAGE ret = -110` 后启动卡死。这是上游 v2 workaround 的 backport（7.3 尚未合并）：在 `qcom,sm8150`/`qcom,sc8180x` 上直接跳过 read，返回 0（data=0），让 regulator core 按约束写电压而不是去读。 |
 
 ---
 
@@ -273,7 +274,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 49 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 50 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与
