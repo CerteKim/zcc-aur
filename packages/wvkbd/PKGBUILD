@@ -1,0 +1,35 @@
+# Maintainer: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+#
+# On-screen keyboard for wlroots compositors.  The touch-friendly login screen
+# on this machine is nwg-hello running under niri, and wvkbd is what actually
+# types into it: wvkbd is a layer-shell client and injects keys through
+# zwp_virtual_keyboard_v1, both of which niri implements.
+#
+# Built from the upstream release tarball rather than a git checkout so the
+# package that ends up in repo/ is reproducible.
+#
+# Only the "mobintl" layout set is built (the one upstream's default `make`
+# produces); the "deskintl" set exists for large touchscreens and can be added
+# with `make LAYOUT=deskintl` if the 260 px high keyboard is ever too small.
+
+pkgname=wvkbd
+pkgver=0.20
+pkgrel=1
+pkgdesc="On-screen keyboard for wlroots compositors (mobintl layout)"
+arch=('aarch64' 'x86_64')
+url="https://github.com/jjsullivan5196/wvkbd"
+license=('GPL-3.0-or-later')
+depends=('cairo' 'pango' 'wayland' 'libxkbcommon')
+makedepends=('scdoc')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('b5fee580f826190fda94c06267e52e7c09f0fbbec2b02e5d140fe62a10a6c3b0')
+
+build() {
+    cd "${pkgname}-${pkgver}"
+    make
+}
+
+package() {
+    cd "${pkgname}-${pkgver}"
+    make DESTDIR="${pkgdir}" PREFIX=/usr install
+}

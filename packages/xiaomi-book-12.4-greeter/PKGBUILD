@@ -1,0 +1,62 @@
+# Maintainer: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+#
+# Touch-friendly login screen for this machine: greetd -> niri -> nwg-hello,
+# with wvkbd as the on-screen keyboard.
+#
+# Why not just the Noctalia greeter we used before: it renders touch taps as
+# clicks but has no on-screen keyboard at all, so a keyboard-less tablet can
+# select a user but never type the password.  nwg-hello is a plain GTK3
+# layer-shell greeter (upstream tests it on niri), niri implements
+# wlr-layer-shell and zwp_virtual_keyboard_v1, and wvkbd is the layer-shell
+# keyboard that injects keys through the latter.
+#
+# Only machine-specific configuration lives here:
+#   * /etc/greetd/greetd.conf     greetd prefers this over config.toml, so the
+#                                 distro's config.toml (Noctalia greeter) stays
+#                                 untouched and removing this package restores it
+#   * /etc/nwg-hello/nwg-hello.json        layer/keyboard-mode tweaks
+#   * /etc/nwg-hello/niri_overrides.kdl    panel transform + touch mapping +
+#                                 spawn wvkbd; included by nwg-hello's niri.kdl
+#   * /usr/lib/xiaomi-book-12.4-greeter/greeter-rotate.sh
+#                                 auto-rotation helper spawned by niri
+#                                 (niri has no built-in rotation; it drives
+#                                 `niri msg output` from iio-sensor-proxy)
+#
+# nwg-hello's own package ships niri.kdl, the default CSS and the default JSON
+# template; neither nwg-hello.json nor niri_overrides.kdl is shipped by it, so
+# there is no file conflict.
+
+pkgname=xiaomi-book-12.4-greeter
+pkgver=1
+pkgrel=2
+pkgdesc="Xiaomi Book S 12.4 (sc8180x): touch-friendly greetd greeter (nwg-hello + wvkbd under niri)"
+arch=('any')
+url="https://github.com/CerteKim/zcc-aur"
+license=('custom')
+depends=('greetd' 'nwg-hello' 'niri' 'wvkbd')
+# All three are files the administrator is expected to edit, so keep local
+# changes across upgrades.
+backup=('etc/greetd/greetd.conf'
+        'etc/nwg-hello/nwg-hello.json'
+        'etc/nwg-hello/niri_overrides.kdl')
+install=$pkgname.install
+source=(
+    'greetd.conf'
+    'nwg-hello.json'
+    'niri_overrides.kdl'
+    'greeter-rotate.sh'
+)
+sha256sums=(
+    '8cf19863dae0fa3a429e974df800f06e2748057ea71c8b634f18a01eb664e665'
+    'ebd4a73f27e4ace141ddbd8d3131ebb2e817abed3243a422fe2096046d86c91b'
+    '05d432f027491db96922b1d7c4ff179dc8eb6836312e05b120c5567e55a3ecb1'
+    'cbdd1fea677ffe9cd30c517fc7cdb7dff5ccce388984ca310d08e2ee3f0691f5'
+)
+
+package() {
+    install -Dm644 greetd.conf "$pkgdir/etc/greetd/greetd.conf"
+    install -Dm644 nwg-hello.json "$pkgdir/etc/nwg-hello/nwg-hello.json"
+    install -Dm644 niri_overrides.kdl "$pkgdir/etc/nwg-hello/niri_overrides.kdl"
+    install -Dm755 greeter-rotate.sh \
+        "$pkgdir/usr/lib/$pkgname/greeter-rotate.sh"
+}

@@ -1,0 +1,31 @@
+post_install() {
+    echo
+    echo "==> 触屏登录界面（nwg-hello + wvkbd，niri 当合成器）"
+    echo "    已装 /etc/greetd/greetd.conf —— greetd 优先读它，config.toml 原样保留。"
+    echo "    合成器配置： /etc/nwg-hello/niri.kdl（nwg-hello 自带）"
+    echo "                + /etc/nwg-hello/niri_overrides.kdl（本包：面板 270°、"
+    echo "                  touch/tablet map-to-output、开机拉起 wvkbd-mobintl）"
+    echo "    greeter 配置：/etc/nwg-hello/nwg-hello.json"
+    echo "                （layer=top 让键盘盖在登录界面之上；keyboard-mode=exclusive"
+    echo "                  让 wvkbd 注入的按键进登录框）"
+    echo "    依赖： nwg-hello、niri（niri-tablet 提供 niri）、wvkbd"
+    echo
+    echo "    自动旋转：/usr/lib/xiaomi-book-12.4-greeter/greeter-rotate.sh"
+    echo "              niri 没有内建旋转，脚本读 iio-sensor-proxy 的"
+    echo "              monitor-sensor，再调用 niri msg output transform。"
+    echo "              传感器没就绪时保持 niri_overrides.kdl 里固定的 270°。"
+    echo "              不想要：注释掉 niri_overrides.kdl 末尾的 spawn-at-startup"
+    echo "              那行，然后 systemctl restart greetd"
+    echo
+    echo "    生效： sudo systemctl restart greetd"
+    echo "    回退： sudo rm /etc/greetd/greetd.conf && sudo systemctl restart greetd"
+    echo "          （删掉后 greetd 退回读 config.toml，也就是原来的 Noctalia greeter）"
+    echo
+    echo "    排错： Ctrl+Alt+F2 开一个 TTY 登录，然后"
+    echo "          journalctl -b -u greetd --no-pager"
+    echo "          NOCTALIA 那套配置没被改过，所以最坏情况删掉 greetd.conf 就回去了。"
+}
+
+post_upgrade() {
+    post_install
+}

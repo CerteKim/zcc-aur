@@ -1,0 +1,41 @@
+// 由 xiaomi-book-12.4-greeter 安装。nwg-hello 自己那份 niri.kdl 末尾有
+//   include optional=true "/etc/nwg-hello/niri_overrides.kdl"
+// 所以这里只写「这台机器」需要的差异，nwg-hello 升级时会覆盖 niri.kdl 但不会动本文件。
+//
+// 面板 DSI-1 是 1600x2560 原生竖屏，必须转 270° 才是正的登录界面；
+// 触摸是绝对坐标设备，必须 map-to-output，否则点下去会偏 90°。
+//
+// 这里的 270 只是兜底：niri 没有内建的自动旋转，下面的 greeter-rotate.sh
+// 启动后按实际重力方向把 transform 改成 90/180/270/normal。传感器没就绪、
+// polkit 不放行或脚本没跑起来时，登录界面就保持这里的 270。
+output "DSI-1" {
+    transform "270"
+}
+
+input {
+    touch {
+        map-to-output "DSI-1"
+    }
+    // 触控笔也是绝对坐标设备；不钉在面板上的话，自动旋转之后笔的坐标
+    // 还停在旋转前（和会话里 input.tablet 是同一个理由）。
+    tablet {
+        map-to-output "DSI-1"
+    }
+    // 带 cover 键盘时用触控板；平板形态下没它也无害。
+    touchpad {
+        tap
+    }
+}
+
+// 触控键盘。wvkbd 默认落在 overlay 层，而 nwg-hello 的窗口在 top 层
+// （见 nwg-hello.json 的 "layer"），所以键盘一定盖在登录界面之上。
+// 屏幕转 270° 后逻辑尺寸约 1462x914，键盘取 260 逻辑像素高。wvkbd 会按
+// 输出尺寸自己切横/竖布局和 -L/-H 高度，所以旋转不需要重启它。
+spawn-at-startup "wvkbd-mobintl" "-L" "260"
+
+// 自动旋转。niri 本身没有这个功能：只能由外部进程读 iio-sensor-proxy 的
+// monitor-sensor，再用 `niri msg output DSI-1 transform ...` 改输出。
+// 让 niri 自己 spawn 的好处是子进程继承 niri 导出的 NIRI_SOCKET，不用猜
+// socket 路径，也不依赖 greeter 用户的 user manager。
+// 不想要自动旋转就注释掉下面这行（登录界面固定 270°）。
+spawn-at-startup "/usr/lib/xiaomi-book-12.4-greeter/greeter-rotate.sh"
