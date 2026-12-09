@@ -31,6 +31,13 @@
 #     match", silent) and never retries, so the panel has no touch until the
 #     device is bound by hand.  A second bind power-cycles the rails and works
 #     -- see the script's own comment.
+#   * the same for resume: i2c_hid's resume callback NAKs SET_POWER(PWR_ON) and
+#     returns -ENXIO, but the device stays bound, so nothing ever retries it.
+#     A systemd-sleep hook re-binds it after every resume (unbind makes the
+#     bind a real power cycle again).
+#   * a udev rule that turns off USB remote wakeup for the detachable cover.
+#     It is the machine's only non-hub USB device and it is always attached, so
+#     a key press inside a bag currently wakes the laptop into a full resume.
 #
 # It used to carry prebuilt panel device trees; those were bring-up snapshots and
 # are superseded by the kernel source.  See the config package's history.
@@ -42,8 +49,8 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=15
-pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, touchpad fuzz, Himax touch bind retry, RA9530 pen policy"
+pkgrel=16
+pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, cover USB wakeup off, touchpad fuzz, Himax touch bind retry + resume rebind, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
 license=('custom')
@@ -59,6 +66,7 @@ source=(
     '09_xiaomi_book_dtb'
     '60-bluetooth-bdaddr.rules'
     '99-xiaomi-book-cover-internal.rules'
+    '89-xiaomi-book-cover-usb-wakeup.rules'
     '99-xiaomi-book-touchpad-fuzz.hwdb'
     'bluetooth-bdaddr.conf'
     'bluetooth-bdaddr.service'
@@ -73,11 +81,13 @@ source=(
     '89-xiaomi-touchscreen-bind.rules'
     'xiaomi-touchscreen-bind.service'
     'xiaomi-touchscreen-bind.sh'
+    '90-xiaomi-touchscreen-rebind.sh'
 )
 sha256sums=(
     'ac749d7117accb0a8032cbdb331d3dee2f774a98cf502365ab86c514cceadf0a'
     '3856760ba63f0606ccb11f58e19118ac699514bd78ed6fca18e7f848206f104f'
     'a0874bb7bb6453f1b1a87132e5c0024d1bd10f30cac5e86fbb295bea41ebc79c'
+    '5ef010dc36521ebaefc33f0731fc4664476c27d83fe7b11c2cb571820386cbb6'
     '7000056987840927c3da85a455bfb2f08ebff314b05e97d9c3ebe8c5c73cc343'
     '51f3ed8a757e5653c186dc26c44b0a96cc327918561f3e51db87af98d074ac7d'
     'd1c942bb46110fb92a13b90aa067d0162c869328e97abdcfb6f42dad73ae0349'
@@ -91,7 +101,8 @@ sha256sums=(
     '038a1cd7eb5c9d0385cffe06372c84cfd7d0085c21deb06427495c163afec84f'
     '9ad54bee50906d9e453aa78e894323dd974ce99b706a3036d0029c97bf5b143e'
     '8164e30715965281b149f06a4d31accfa9ae9259b741a3f59af0a01728526c39'
-    'b1f97ed0389a2977726a3f13283dd6826b126ca008d2f89b640b170dc819e640'
+    '44e89bf9ddb2e7b7713a6cc8ee96dc363c9baf5d4e936ab16c539a1dc639e358'
+    'a61a93118c3c71d8592d19991cf9820ceb0bcb685820e9a11ca7b01d8373c631'
 )
 
 package() {
@@ -112,6 +123,12 @@ package() {
     # this touchpad.  Shipped as a package file so nothing has to be run by hand.
     install -Dm644 99-xiaomi-book-cover-internal.rules \
         "$pkgdir/usr/lib/udev/rules.d/99-xiaomi-book-cover-internal.rules"
+
+    # The cover is the only non-hub USB device and it is attached whenever the
+    # keyboard is; its power/wakeup defaults to enabled, so a key press in a bag
+    # wakes the laptop and pays for a full resume.  Root hubs are already off.
+    install -Dm644 89-xiaomi-book-cover-usb-wakeup.rules \
+        "$pkgdir/usr/lib/udev/rules.d/89-xiaomi-book-cover-usb-wakeup.rules"
 
     # libinput's touchpad jitter hysteresis is driven by the kernel fuzz of
     # the ABS axes.  This PTP reports no fuzz (and has no pressure/size axes),
@@ -153,4 +170,12 @@ package() {
         "$pkgdir/usr/lib/systemd/system/xiaomi-touchscreen-bind.service"
     install -Dm644 89-xiaomi-touchscreen-bind.rules \
         "$pkgdir/usr/lib/udev/rules.d/89-xiaomi-touchscreen-bind.rules"
+
+    # Same controller, other half of the story: on resume i2c_hid sends
+    # SET_POWER(PWR_ON), gets a NAK and returns -ENXIO, but the device stays
+    # bound so the udev rule above never fires again.  The sleep hook re-binds
+    # it (unbind first, so the bind is a cold power cycle again).
+    install -Dm755 90-xiaomi-touchscreen-rebind.sh \
+        "$pkgdir/usr/lib/systemd/system-sleep/90-xiaomi-touchscreen-rebind.sh"
+
 }

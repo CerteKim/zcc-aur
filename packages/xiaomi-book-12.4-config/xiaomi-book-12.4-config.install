@@ -4,16 +4,36 @@ post_install() {
     udevadm control --reload 2>/dev/null || true
     systemd-hwdb update || true
     udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
+    udevadm trigger --subsystem-match=usb --action=change 2>/dev/null || true
 
     echo
-    echo "==> Himax 触摸屏（i2c 0-004f）开机自动绑定"
+    echo "==> Himax 触摸屏（i2c 0-004f）开机自动绑定 / 唤醒后自动重绑"
     echo "    已装 /usr/lib/udev/rules.d/89-xiaomi-touchscreen-bind.rules +"
     echo "    /usr/lib/systemd/system/xiaomi-touchscreen-bind.service"
     echo "    由 udev 在设备出现时拉起，不需要 enable。装完立刻生效一次："
     systemctl start xiaomi-touchscreen-bind.service 2>/dev/null || true
+    echo "    唤醒侧： /usr/lib/systemd/system-sleep/90-xiaomi-touchscreen-rebind.sh"
+    echo "    每次 resume 后 unbind + bind 一次（i2c_hid 的 resume 总是 -ENXIO，"
+    echo "    设备还绑着，所以 udev 那条规则不会再触发）。sleep hook 不需要 enable，"
+    echo "    装完下一次唤醒就生效。resume 日志里那三行 -ENXIO 仍会出现，"
+    echo "    要紧的是后面应该有新的一轮 HID 探测："
+    echo "        journalctl -b | grep -A3 'failed to resume async'"
+    echo "        dmesg | tail -20        # 期望看到新的 input: ... 4858:121A"
     echo "    验证： readlink /sys/bus/i2c/devices/0-004f/driver"
     echo "        grep -i 4858 /proc/bus/input/devices | head"
     echo "    排错： journalctl -u xiaomi-touchscreen-bind -b"
+    echo "        journalctl -u systemd-suspend -b"
+
+    echo
+    echo "==> cover（2717:5032）的 USB remote wakeup 已关闭"
+    echo "    已装 /usr/lib/udev/rules.d/89-xiaomi-book-cover-usb-wakeup.rules"
+    echo "    本机唯一的非 hub USB 设备就是它，六个根 hub 本来就是 disabled，"
+    echo "    所以这等于整机 USB 唤醒来源关闭。盖子的 SW_LID（input0）是另一个"
+    echo "    唤醒源，这条规则管不到。"
+    echo "    验证： cat /sys/bus/usb/devices/1-2/power/wakeup   # 期望 disabled"
+    echo "    要恢复： sudo rm /usr/lib/udev/rules.d/89-xiaomi-book-cover-usb-wakeup.rules"
+    echo "            sudo udevadm control --reload"
+    echo "            echo enabled | sudo tee /sys/bus/usb/devices/1-2/power/wakeup"
 
     echo
     echo "==> WCN3998 蓝牙地址（默认 02:00:00:12:34:56，可改 /etc/conf.d/bluetooth-bdaddr）"

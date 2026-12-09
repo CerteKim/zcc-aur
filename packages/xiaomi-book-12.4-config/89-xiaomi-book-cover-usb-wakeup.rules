@@ -1,0 +1,25 @@
+# Xiaomi Book 12.4 (sc8180x)：关掉可拆卸 cover (SINO WEALTH 2717:5032) 的
+# USB remote wakeup。
+#
+# cover 是常驻的 USB 复合设备（键盘 / 触控板 / Consumer Control），内核给它
+# 的 power/wakeup 默认是 enabled：合盖装包时一次误触就能把机器叫醒，而醒来
+# 一次要付 2.1 s 的设备 resume（PCIe 重新 link、nvme 重初始化、USB reset）
+# 外加一次失败了的触摸屏 resume。六个根 hub 本来就是 disabled，本机也没有
+# 第二个非 hub 设备，所以这条规则实际上等于「整机 USB wakeup 关闭」。
+#
+# 注意：盖子的霍尔开关是另一个唤醒源（input0 = gpio-keys 的 SW_LID，走 TLMM
+# GPIO，DTS 里带 wakeup-source），这条规则管不到它；要连那个也关，得改 DTB。
+#
+# 生效：sudo udevadm control --reload &&
+#       sudo udevadm trigger --subsystem-match=usb --action=change
+#       （或直接重启）。运行中确认：
+#   cat /sys/bus/usb/devices/1-2/power/wakeup      # 期望 disabled
+#
+# 回退：删掉本文件，udevadm control --reload，再把上面的 wakeup 写回 enabled。
+#
+# ATTR 既能当匹配也能赋值，但 udev 没有「比较属性值」的 TEST：TEST{...} 花括号里
+# 是权限掩码（八进制），写成 TEST{power/wakeup} 会被当成掩码解析失败。
+# 直接赋值即可，写两次也无害。
+ACTION=="add|change", SUBSYSTEM=="usb", \
+  ATTR{idVendor}=="2717", ATTR{idProduct}=="5032", \
+  ATTR{power/wakeup}="disabled"
