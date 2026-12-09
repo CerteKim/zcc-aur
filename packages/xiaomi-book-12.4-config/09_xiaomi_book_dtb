@@ -2,110 +2,136 @@
 # Emit the Xiaomi Book S 12.4 menu entries, with a device tree.
 #
 # Why this exists: the Arch Linux ARM grub package has no device tree support.
-# Nothing under /etc/grub.d or /usr/share/grub ever writes a "devicetree" line
-# (10_linux and grub-mkconfig_lib contain no reference to dtb at all), so a
-# configuration produced by grub-mkconfig boots the kernel without one.  This
-# machine's UEFI is the Windows firmware: it is ACPI-based and hands over no
-# usable device tree, so without the line below the kernel never comes up.
+# Nothing under /etc/grub.d or /usr/share/grub ever writes a "devicetree" line,
+# so a configuration produced by grub-mkconfig boots the kernel without one.
+# This machine's UEFI firmware is ACPI-based and hands over no usable device
+# tree, so without the devicetree line the kernel never comes up.
 #
-# The script is named 09_ so it runs before 10_linux: its entries come first in
-# the menu and are therefore the default (GRUB_DEFAULT=0).  The entries that
-# 10_linux appends are the device-tree-less ones - either disable them with
+# Named 09_ so its entries come before 10_linux (GRUB_DEFAULT=0). Disable
+# 10_linux with `sudo chmod -x /etc/grub.d/10_linux` so device-tree-less
+# entries are not appended to the menu.
 #
-#     chmod -x /etc/grub.d/10_linux
+# Never run grub-install on this machine: the installed GRUB core carries an
+# embedded board DTB required to reach the menu. Only run:
 #
-# or simply never select them.
-#
-# /vmlinuz-<pkgbase> and /initramfs-<pkgbase>.img are the stable names a kernel
-# package installs, so these entries survive kernel upgrades.  Their content is
-# only wrong if the device tree path or the kernel options change.
-#
-# An entry is emitted for every kernel package listed in KERNELS that is present
-# in /boot together with its DTB: the first one is the default (GRUB_DEFAULT=0),
-# the rest remain as fallback entries.
-#
-# When the kernel package also ships the EL2 device tree (-el2.dtb) and the ESP
-# carries the Secure-Launch pieces (slbounce.efi plus a Microsoft-signed
-# tcblaunch.exe), one extra entry is emitted that boots the same kernel in EL2.
-# It is only useful after "load slbounce.efi" in the EFI shell (the firmware's
-# boot order normally goes straight to GRUB); everything else is identical, so
-# the entry simply does nothing if slbounce was not loaded.  See README section
-# on EL2 for what does and does not work there.
+#     sudo grub-mkconfig -o /boot/grub/grub.cfg
 
 set -e
 
+BOOT_DIR="${XIAOMI_BOOK_BOOT_DIR:-/boot}"
 DTB_REL=qcom/sc8180x-xiaomi-book-12.4.dtb
+DTB_IRIS_REL=qcom/sc8180x-xiaomi-book-12.4-iris.dtb
 DTB_EL2_REL=qcom/sc8180x-xiaomi-book-12.4-el2.dtb
-KERNELS="linux-mibook-mainline linux-mibook"
+KERNELS="linux-mibook-mainline"
 
-# Hardware options this port needs.  clk_ignore_unused/pd_ignore_unused keep
-# the unused clocks and power domains on, arm64.nopauth skips the UEFI memory
-# attribute setup that this firmware gets wrong, iommu.passthrough=0 keeps the
-# SMMU in translated mode, and efi=noruntime avoids the broken runtime services.
+# Hardware options this port needs: keep unused clocks/power-domains on, skip
+# broken UEFI pointer-auth/runtime services, and keep SMMU in non-strict
+# translated mode.
 EXTRA="clk_ignore_unused pd_ignore_unused arm64.nopauth iommu.passthrough=0 iommu.strict=0 efi=noruntime"
 
-# The root filesystem is a btrfs subvolume on a partition that /etc/fstab names
-# by device, so ask the running system for the UUID instead of hardcoding it.
-root_uuid=""
-root_src=$(findmnt -no SOURCE / 2>/dev/null || true)
-if [ -n "$root_src" ]; then
-    root_uuid=$(blkid -s UUID -o value "$root_src" 2>/dev/null || true)
-fi
-[ -n "$root_uuid" ] || root_uuid=a0362289-fb84-42e0-9dc1-d2f5dd6e87fb
+detect_uuid() {
+    local target="$1" uuid="" src="" dev=""
+    uuid=$(findmnt -no UUID "$target" 2>/dev/null || true)
+    if [ -z "$uuid" ]; then
+        src=$(findmnt -no SOURCE "$target" 2>/dev/null || true)
+        dev=${src%%\[*\]}
+        if [ -n "$dev" ]; then
+            uuid=$(blkid -s UUID -o value "$dev" 2>/dev/null || true)
+        fi
+    fi
+    printf '%s' "$uuid"
+}
 
-# /etc/default/grub is a shell fragment holding the distribution options.
+root_uuid="${XIAOMI_BOOK_ROOT_UUID:-$(detect_uuid /)}"
+if [ -z "$root_uuid" ]; then
+    echo "09_xiaomi_book_dtb: cannot determine root filesystem UUID" >&2
+    exit 1
+fi
+
+boot_uuid="${XIAOMI_BOOK_BOOT_UUID:-$(detect_uuid /boot)}"
+
+# /etc/default/grub holds user-tunable kernel options (e.g. loglevel, quiet).
 distro_opts=""
 if [ -r /etc/default/grub ]; then
+    # shellcheck disable=SC1091
     . /etc/default/grub
     distro_opts="${GRUB_CMDLINE_LINUX_DEFAULT:-} ${GRUB_CMDLINE_LINUX:-}"
 fi
 
-CMDLINE="root=UUID=$root_uuid rw $EXTRA $distro_opts"
+CMDLINE=$(printf '%s' "root=UUID=$root_uuid rw $EXTRA $distro_opts" | tr -s ' ' | sed 's/ *$//')
 
-emit_entries() {
+emit_boot_preamble() {
     cat <<EOF
-menuentry 'Arch Linux (Xiaomi Book S 12.4, $1)' --class arch --class gnu-linux --class os {
-	linux	/vmlinuz-$1 $CMDLINE
-	devicetree /dtb/$1/$DTB_REL
-	initrd	/initramfs-$1.img
-}
-menuentry 'Arch Linux (Xiaomi Book S 12.4, $1, fallback initramfs)' --class arch --class gnu-linux --class os {
-	linux	/vmlinuz-$1 $CMDLINE
-	devicetree /dtb/$1/$DTB_REL
-	initrd	/initramfs-$1-fallback.img
-}
+	insmod gzio
+	insmod part_gpt
+	insmod fat
 EOF
+    if [ -n "$boot_uuid" ]; then
+        printf '\tsearch --no-floppy --fs-uuid --set=root %s\n' "$boot_uuid"
+    fi
 }
 
-emit_el2_entry() {
-    cat <<EOF
-menuentry 'Arch Linux (Xiaomi Book S 12.4, $1, EL2 via slbounce)' --class arch --class gnu-linux --class os {
-	linux	/vmlinuz-$1 $CMDLINE
-	devicetree /dtb/$1/$DTB_EL2_REL
-	initrd	/initramfs-$1.img
+emit_kernel_entry() {
+    local title="$1" kernel="$2" dtb_rel="$3" initrd_img="$4"
+    printf "menuentry '%s' --class arch --class gnu-linux --class os {\n" "$title"
+    emit_boot_preamble
+    printf '\tlinux\t/vmlinuz-%s %s\n' "$kernel" "$CMDLINE"
+    printf '\tdevicetree /dtb/%s/%s\n' "$kernel" "$dtb_rel"
+    printf '\tinitrd\t/%s\n' "$initrd_img"
+    printf '}\n'
 }
+
+emit_efi_shell() {
+    printf "menuentry 'EFI Shell' {\n"
+    cat <<EOF
+	insmod part_gpt
+	insmod fat
+	insmod chain
 EOF
+    if [ -n "$boot_uuid" ]; then
+        printf '\tsearch --no-floppy --fs-uuid --set=root %s\n' "$boot_uuid"
+    fi
+    printf '\tchainloader /shellaa64.efi\n'
+    printf '}\n'
 }
 
 emitted=0
 for kernel in $KERNELS; do
-    [ -f "/boot/vmlinuz-$kernel" ] || continue
-    [ -f "/boot/dtb/$kernel/$DTB_REL" ] || continue
-    emit_entries "$kernel"
+    [ -f "$BOOT_DIR/vmlinuz-$kernel" ] || continue
+    [ -f "$BOOT_DIR/dtb/$kernel/$DTB_REL" ] || continue
+
+    if [ -f "$BOOT_DIR/dtb/$kernel/$DTB_IRIS_REL" ]; then
+        emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $kernel, Iris)" \
+            "$kernel" "$DTB_IRIS_REL" "initramfs-$kernel.img"
+        emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $kernel, base DTB)" \
+            "$kernel" "$DTB_REL" "initramfs-$kernel.img"
+    else
+        emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $kernel)" \
+            "$kernel" "$DTB_REL" "initramfs-$kernel.img"
+    fi
     emitted=1
-    # EL2 variant: needs the kernel's EL2 device tree and the Secure-Launch files.
-    if [ -f "/boot/dtb/$kernel/$DTB_EL2_REL" ] && \
-       [ -f /boot/slbounce.efi ] && [ -f /boot/tcblaunch.exe ]; then
-        emit_el2_entry "$kernel"
+
+    if [ -f "$BOOT_DIR/initramfs-$kernel-fallback.img" ]; then
+        emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $kernel, fallback initramfs)" \
+            "$kernel" "$DTB_REL" "initramfs-$kernel-fallback.img"
+    fi
+
+    if [ -f "$BOOT_DIR/dtb/$kernel/$DTB_EL2_REL" ] && \
+       [ -f "$BOOT_DIR/slbounce.efi" ] && [ -f "$BOOT_DIR/tcblaunch.exe" ]; then
+        emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $kernel, EL2 via slbounce)" \
+            "$kernel" "$DTB_EL2_REL" "initramfs-$kernel.img"
     fi
 done
 
-# /boot is normally mounted when grub-mkconfig runs.  If nothing matched, emit an
-# entry for the preferred kernel anyway rather than a menu that cannot boot this
-# machine - its firmware provides no device tree of its own.
+# If /boot is unmounted when grub-mkconfig runs, still emit a bootable default
+# entry rather than leaving a device-tree-less menu.
 if [ "$emitted" -eq 0 ]; then
     preferred=${KERNELS%% *}
-    echo "09_xiaomi_book_dtb: /boot 下找不到带 $DTB_REL 的内核（$KERNELS 都没装？/boot 没挂？）" >&2
-    echo "09_xiaomi_book_dtb: 仍然为 $preferred 生成条目。" >&2
-    emit_entries "$preferred"
+    echo "09_xiaomi_book_dtb: no kernel with $DTB_REL found under $BOOT_DIR; emitting default entry for $preferred." >&2
+    emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $preferred)" \
+        "$preferred" "$DTB_REL" "initramfs-$preferred.img"
+fi
+
+if [ -f "$BOOT_DIR/shellaa64.efi" ]; then
+    emit_efi_shell
 fi

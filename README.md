@@ -228,7 +228,7 @@ udevadm info /sys/class/input/event4 | grep INTEGRATION   # 应为 internal
 
 | 包 | 内容 |
 |---|---|
-| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.3.tar.xz` + 本目录里 54 个补丁文件（`git format-patch` 的产物）。Iris 硬件解码由下方独立包提供。 |
+| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.3.tar.xz` + 本目录里 55 个补丁文件（`git format-patch` 的产物，EL1 DTB 默认启用 `venus`）。Iris 硬件解码由下方独立包提供。 |
 | **`ra9530-dkms`** | RA9530 磁吸笔充电器驱动（DKMS，`arch=any`）。装完由 DKMS 为当前内核构建；只装驱动源码，**不改动 `/boot`** —— 设备树节点由内核包的 DTS 提供。 |
 | **`xiaomi-book-iris`** | Book S 12.4 的 Iris DKMS 和 VA-API 硬解（H.264 / HEVC Main / Main10 / VP8 / VP9 Profile 0/2，最高 4096×4096，8 路并发，流内分辨率切换）。libva 自动加载 `/usr/lib/dri/msm_drv_video.so`。需要匹配的 EL1 7.3 内核、headers、启用 Iris 的 DTB 及本机固件。源码在 [iris-vaapi-sc8180](https://github.com/CerteKim/iris-vaapi-sc8180) |
 | **`panel-himax-hx83121a-dkms`** | Himax HX83121A 面板驱动（DKMS，`arch=any`）。**可选**：内核包自带的那份仍会装上并生效，装本包只是为了改 DSC/时序**不用重编内核**。 |

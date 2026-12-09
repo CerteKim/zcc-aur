@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 54 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 55 个补丁，
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -161,16 +161,19 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0052 | `net: qrtr: hold control packets behind the HELLO gate instead of dropping them`。把 HELLO 之前发不出去的控制包排队（上限 64），HELLO 成功后按序补发；数据包仍然拒绝，endpoint 消失时清队列。这是 SC8180X modem 每 40 秒 watchdog 崩溃、WiFi 晚 4 分钟才起来的根因；上游 v1 系列，7.3 尚未合并。 |
 | 0053 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: probe the touchscreen with the panel`。固件把 HIMX1234 交接成「已上电但停在待机」：i2c-hid 在 i2c probe 时做的那次上电对已经开着的轨是空操作，地址 probe 被 NAK → `-ENXIO` → 驱动核心只重试 `-EPROBE_DEFER`，于是面板一直不绑定。改成 **panel follower**（`panel = <&display_panel>`，上游 `sdm845-xiaomi-beryllium-ebbg.dts` 同样写法）：i2c-hid 等面板 prepare 之后才上电 + probe，之后触摸的电源跟着面板走（suspend 时 i2c_hid 跳过 `SET_POWER(SLEEP)` 并断轨，resume 时真的重新上电）。`wakeup-source` 随之删掉——i2c-hid 明确拒绝「既是 follower 又是 wakeup source」（会 warn 并强制关掉）。**不需要任何驱动改动**；之前试过的 `power-cycle-on-probe` 属性和 probe 重试全部作废。 |
 | 0054 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the cover USB controller wakeup-capable`。cover 的键盘/触控板在 `usb_mp`（`0xa4f8800` / dwc3 `a400000`）上；板上 DTS 一直没写 `wakeup-source`，dwc3-qcom 于是 `device_init_wakeup(..., false)`，`dwc3_suspend_common()` 每次系统 suspend 都走 `!device_may_wakeup(dwc->dev)` 分支调 `dwc3_core_exit()` —— 控制器和 PHY 全断电，resume 时从零初始化，于是**每次唤醒都 `usb 1-2: reset`**；键盘固件偶尔在 reset 后持续回 `-EOVERFLOW`（`input irq status -75`，~1000 行/秒，几十秒后靠掉线重枚举自愈）。ACPI 对同一控制器（`\_SB.USB2`，`_HID QCOM04A6`，`_S0W=3` + 8 条 `SharedAndWake` + `_DEP PEP0`）声明它是可唤醒的；sc8280xp 等板子同样写 `wakeup-source`。给 `&usb_mp` 补上后 PHY 留在 L2、端口状态保留，a4f8800 不再报 `HS-PHY not in L2`。cover 的设备级 remote wake 仍由 `89-xiaomi-book-cover-usb-wakeup.rules` 关着，不会引入合盖误唤醒；USB-C 的两个控制器（a6/a8）故意没加。 |
+| 0055 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable venus for out-of-tree Iris DKMS`。在 EL1 板级 DTS 中默认启用 `&venus`（`compatible = "certe,sc8180x-vpu-diag"`、`iommus = <&apps_smmu 0x2300 0x60>`、`vpu-diag-iova` 保留区，与 `book-s-iris.dtso` 一致），使 `xiaomi-book-iris` DKMS 开机自动探测、无需再手叠 DTB 或手写 GRUB 条目；未装 Iris 包时无主线驱动匹配该 compatible、零副作用。EL2 overlay（`sc8180x-el2.dtso`）显式保持 `&venus` 为 `disabled`。 |
 
 ---
 
 ## 6. 已知陷阱
 
-* **`09_xiaomi_book_dtb` 的 `KERNELS` 顺序 = 菜单默认项**。它为 `/boot` 下**实际存在**
-  的内核生成条目（检查 `vmlinuz-<k>` 与 `dtb/<k>/qcom/sc8180x-xiaomi-book-12.4.dtb`），
-  第一个匹配的成为 `GRUB_DEFAULT=0`。若一个都没匹配（`/boot` 没挂），它会**仍然**为
-  首选内核生成条目，避免生成一个起不来的菜单。改这个脚本后**务必**用假 `/boot`
-  跑一遍三种情况（两个内核都在 / 只有一个 / 都没有）。
+* **`09_xiaomi_book_dtb` 负责正式的 `grub-mkconfig` 生成**。动态通过 `findmnt -no UUID /`
+  与 `/boot` 获取根分区和 ESP UUID，自动输出 `insmod gzio/part_gpt/fat` 与 `search --fs-uuid`，
+  不再硬编码旧 UUID。若 `/boot/dtb/<k>/qcom/sc8180x-xiaomi-book-12.4-iris.dtb` 存在（旧内核
+  `7.3-6` 过渡用 overlay）则优先作为默认项并附带基础 DTB 条目；`7.3-7+` 基础 DTB 已原生启用
+  `venus`，直接作为默认项。`fallback.img`、`EL2` 与 `EFI Shell` 仅在对应文件实际存在时输出；
+  若 `/boot` 未挂载仍会输出首选内核默认条目兜底。改这个脚本后**务必**用假 `/boot`（设置
+  `XIAOMI_BOOK_BOOT_DIR`）验证三种情况（原生 DTB+EL2+EFI Shell / Iris overlay / 空 `/boot`）。
 * **改 `09_xiaomi_book_dtb` 要重算 PKGBUILD 里第一个 `sha256sums`**（§1.3）。
 * **`.install` 里的版本号**：pacman 传给 `post_install` 的是完整版本串
   `pkgver-pkgrel`，DKMS 只认不带 `pkgrel` 的 `PACKAGE_VERSION`，所以 `ra9530-dkms`
@@ -264,9 +267,12 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 * **fastrpc 的 remote-heap 补丁不要装回来**：它假定 sensors PD 必须走 remote heap，但本机
   fastrpc 节点没有 `memory-region`，remote-heap 分配会把 DSP 打死（整机起不来）；
   而它想取代的 context-bank 路径在本板本来就是好的。
-* **内核包的基础 DTB 默认保留 `venus` 为 `disabled`**。Book S 的硬件解码由独立的
-  `xiaomi-book-iris` DKMS 和配套 DT overlay 提供，当前状态见 §6.1。
-  下面是 2026-10 在 7.2 上排查时的历史记录。
+* **EL1 基础 DTB 默认启用 `venus`（2026-12-09 变更，补丁 0055）**：原先 7.2 阶段曾保留
+  `venus = disabled`，现因 `xiaomi-book-iris`（`0.2.0-1`）已实机稳定验收且固件懒加载（未解码前
+  不影响挂起），改为在 EL1 基础 DTB 中直接启用 `compatible = "certe,sc8180x-vpu-diag"` 的 `venus`
+  节点（配合 `09_xiaomi_book_dtb` 即可原生走 `grub-mkconfig`，不再需要手工诊断条目）。EL2 overlay
+  显式保持 `&venus` 为 `disabled`。
+  下面保留 2026-10 在 7.2 上排查时的历史记录供参考。
   - `MP/0x16` assign **从 EL1 可用**：`src HLOS -> {0x0b:r, HLOS:rw}` 返回 0。6.18 上
     “六组全 -EINVAL”是 `qcom_tzmem` 走 SHM bridge 的差异（7.2 把 sc8180x 放进了
     blocklist、改走普通内存），不是 VTL1 拦截；
@@ -323,7 +329,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 54 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 55 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与
