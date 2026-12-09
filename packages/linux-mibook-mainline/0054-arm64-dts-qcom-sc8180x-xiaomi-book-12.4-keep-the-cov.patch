@@ -1,8 +1,8 @@
-From ba0f69efe4defff01acc1f82e01fc30edf1db411 Mon Sep 17 00:00:00 2001
-From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+From e5fda8a099b33b877a9d0a6869a19eb7f92e2aa0 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 13:22:54 +0800
-Subject: [PATCH 54/54] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the
- cover USB controller wakeup-capable
+Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the cover
+ USB controller wakeup-capable
 
 The detachable cover's keyboard and touchpad sit on the multiport USB3
 controller at 0xa4f8800 (usb_mp).  The board DTS never marked that
@@ -46,10 +46,10 @@ intentionally left non-wakeup).
  1 file changed, 1 insertion(+)
 
 diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-index 57f3813..6e9566f 100644
+index 57f3813426b3..6e9566fa9f1e 100644
 --- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
 +++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
-@@ -1210,6 +1210,7 @@
+@@ -1210,6 +1210,7 @@ bluetooth {
  };
  
  &usb_mp {
@@ -58,5 +58,5 @@ index 57f3813..6e9566f 100644
  };
  
 -- 
-2.56.0
+2.56.1
 
