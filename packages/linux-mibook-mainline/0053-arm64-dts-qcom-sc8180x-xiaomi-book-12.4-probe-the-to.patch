@@ -1,0 +1,93 @@
+From c8ef164bdb6e4e0be1073a773d66cc40cc2b62d1 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Tue, 27 Oct 2026 09:01:03 +0800
+Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: probe the
+ touchscreen with the panel
+
+The HIMX1234 is handed over by the firmware powered but parked: LDO4_C
+and LDO12_E are already enabled by the time i2c_hid_of probes the client,
+so the power-up it performs switches nothing, the controller never gets
+the off->on edge it needs to leave that state, and the address probe is
+NAKed.  __i2c_hid_core_probe() turns that into -ENXIO and the driver core
+-- which only retries -EPROBE_DEFER -- gives up, so the panel stays
+unbound until something binds it by hand, which is what the userspace
+helper in xiaomi-book-12.4-config has been doing.
+
+Make the touchscreen a follower of the panel it is glued to, the way the
+beryllium touchscreens do.  i2c-hid then powers the controller on and
+probes it when the panel is prepared instead of at i2c probe time, and
+the controller's power follows the panel from then on: i2c_hid skips
+SET_POWER(SLEEP) on the way down and the resume path really powers the
+controller on again instead of talking to a parked one.
+
+wakeup-source goes away with it, undoing that part of the earlier "keep
+the controller powered across suspend" change: i2c-hid refuses to be both
+a panel follower and a wakeup source, because a follower does not control
+its own power, and warns and forces the capability off.
+
+Assisted-by: DeepSeek Harness:deepseek-flash
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ .../dts/qcom/sc8180x-xiaomi-book-12.4.dts     | 36 ++++++++-----------
+ 1 file changed, 15 insertions(+), 21 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+index a43868fc8f6d..57f3813426b3 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -713,29 +713,23 @@ touchscreen@4f {
+ 		post-power-on-delay-ms = <200>;
+ 
+ 		/*
+-		 * Keep the controller powered across system suspend.
++		 * Probe the controller when the panel it is glued to comes up,
++		 * not at i2c probe time: the firmware hands the controller over
++		 * powered but parked, so the power-up i2c-hid would do first
++		 * switches nothing, the address probe is NAKed and the driver
++		 * core -- which only retries -EPROBE_DEFER -- gives up for good.
+ 		 *
+-		 * The HIMX1234 does not survive the regulator power cycle the
+-		 * driver otherwise performs around suspend: it NAKs
+-		 * SET_POWER(SLEEP) on the way down, and once the rails have been
+-		 * cut and restored it no longer answers PWR_ON, so
+-		 * i2c_hid_core_pm_resume() fails with -ENXIO and the GENI
+-		 * controller then times out aborting the transfer.  One such
+-		 * resume left the machine hung.
++		 * Following the panel also puts the controller's power on the
++		 * panel's rail: i2c_hid skips SET_POWER(SLEEP) on the way down
++		 * (see the kernel patch set) and drops the rails, and on the way
++		 * up it really powers the controller on again instead of talking
++		 * to one that the firmware parked.
+ 		 *
+-		 * The platform firmware runs this as a sequenced transition: its
+-		 * PEP entry for \_SB.TSC1 drives TLMM GPIO 54, waits, votes
+-		 * LDO4_C then LDO12_E on, waits another 200 ms and only then
+-		 * configures the interrupt pin.  That sequence is not described
+-		 * here and the driver does not perform it.
+-		 *
+-		 * Being a wakeup source makes the driver skip both the
+-		 * power-down in i2c_hid_core_suspend() and the power-up in
+-		 * i2c_hid_core_resume(), so the controller keeps its state (and
+-		 * its supply) while the system is asleep and still answers on
+-		 * resume.
++		 * No wakeup-source: i2c-hid refuses to be both a panel follower
++		 * and a wakeup source ("Can't wakeup if following panel"), since
++		 * a follower does not control its own power.
+ 		 */
+-		wakeup-source;
++		panel = <&display_panel>;
+ 
+ 		interrupts-extended = <&tlmm 122 IRQ_TYPE_LEVEL_LOW>;
+ 
+@@ -817,7 +811,7 @@ &mdss_dsi0 {
+ 	status = "okay";
+ 	vdda-supply = <&vreg_l3c_1p2>;
+ 
+-	panel@0 {
++	display_panel: panel@0 {
+ 		compatible = "csot,pnc357db1-4";
+ 		reg = <0>;
+ 		vddi-supply = <&vreg_l12a_1p8>;
+-- 
+2.56.0
+

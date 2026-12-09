@@ -1,0 +1,62 @@
+From ba0f69efe4defff01acc1f82e01fc30edf1db411 Mon Sep 17 00:00:00 2001
+From: "Xiaomi Book S 12.4 bring-up" <certe@archlinux>
+Date: Mon, 2 Nov 2026 13:22:54 +0800
+Subject: [PATCH 54/54] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the
+ cover USB controller wakeup-capable
+
+The detachable cover's keyboard and touchpad sit on the multiport USB3
+controller at 0xa4f8800 (usb_mp).  The board DTS never marked that
+controller as a wakeup source, so dwc3-qcom calls
+device_init_wakeup(..., false) for the glue and the dwc3 core.
+
+dwc3_suspend_common() then takes the
+
+	if (!device_may_wakeup(dwc->dev) || dwc->needs_full_reinit)
+		dwc3_core_exit(dwc);
+
+branch on every system suspend: the controller and its PHYs are powered
+off, and on resume the core is re-initialised from scratch.  That resets
+the cover every single time ("usb 1-2: reset full-speed USB device
+number 2 using xhci-hcd"), and the keyboard firmware does not always
+survive it: after a few resumes it answers every interrupt IN with
+-EOVERFLOW ("usb 1-2: input irq status -75 received", ~1000 lines per
+second) until the device finally drops off the bus and re-enumerates.
+The "port-N HS-PHY not in L2" errors logged by the glue driver at every
+suspend are the same symptom: the PHY was powered off instead of being
+left in L2.
+
+The ACPI description of this controller (\_SB.USB2, _HID QCOM04A6,
+_CID PNP0D15) declares it wake-capable: _S0W = 3, eight SharedAndWake
+interrupts in _CRS, and a _DEP on \_SB.PEP0.  Windows therefore keeps
+the port state across Modern Standby.  SC8280XP and the other Qualcomm
+boards describe their dwc3 glue nodes with "wakeup-source" for exactly
+the same reason.
+
+Mark usb_mp as wakeup-source so the PHY is left in L2 with the port
+state retained.  The cover's device-level remote wakeup stays disabled
+by 89-xiaomi-book-cover-usb-wakeup.rules, so this does not reintroduce
+key-press wakeups while the machine is in a bag.
+
+Tested on the Xiaomi Book S 12.4: suspend/resume no longer resets the
+cover, "input irq status -75" no longer appears, and a4f8800 no longer
+logs "HS-PHY not in L2" (the two USB-C controllers still do, they are
+intentionally left non-wakeup).
+---
+ arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+index 57f3813..6e9566f 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -1210,6 +1210,7 @@
+ };
+ 
+ &usb_mp {
++	wakeup-source;
+ 	status = "okay";
+ };
+ 
+-- 
+2.56.0
+
