@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 14:30:00 +0800
+Subject: [PATCH 55/55] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable
+ venus for out-of-tree Iris DKMS
+
+Enable the Venus 5.10 video-codec node by default in the EL1 board DTS so
+the xiaomi-book-iris DKMS driver (qcom-iris-book-s) autoloads without
+requiring a separate runtime DT overlay or hand-maintained GRUB entry.
+
+Matches book-s-iris.dtso: reserves the IOVA windows outside the Venus
+25800000..dfffffff address window, binds the board-IORT Stream ID
+(0x2300/0x60), and uses compatible = "certe,sc8180x-vpu-diag" so mainline
+qcom-venus never binds when the DKMS package is not installed.  Explicitly
+keep venus disabled in the EL2 overlay where videocc is disabled.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+diff -ruN a/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso b/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
+--- a/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso	2026-12-09 14:32:02.607024171 +0800
++++ b/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso	2026-12-09 14:32:02.774312042 +0800
+@@ -59,6 +59,10 @@
+ 	status = "disabled";
+ };
+ 
++&venus {
++	status = "disabled";
++};
++
+ &videocc {
+ 	status = "disabled";
+ };
+diff -ruN a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts	2026-12-09 14:32:02.570310510 +0800
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts	2026-12-09 14:32:02.771312019 +0800
+@@ -425,6 +425,11 @@
+ 			reg = <0x0 0x94000000 0x0 0x5000>;
+ 			no-map;
+ 		};
++
++		video_iova: vpu-diag-iova {
++			iommu-addresses = <&venus 0 0 0 0x25800000>,
++					  <&venus 0 0xe0000000 0 0x20000000>;
++		};
+ 	};
+ 
+ 	vph_pwr: vph-pwr-regulator {
+@@ -1310,6 +1315,30 @@
+ 	dr_mode = "host";
+ };
+ 
++&venus {
++	compatible = "certe,sc8180x-vpu-diag";
++	clocks = <&rpmhcc RPMH_CXO_CLK>,
++		 <&gcc GCC_VIDEO_AXIC_CLK>,
++		 <&gcc GCC_VIDEO_AXI0_CLK>,
++		 <&gcc GCC_VIDEO_AXI1_CLK>,
++		 <&videocc VIDEO_CC_MVSC_CORE_CLK>,
++		 <&videocc VIDEO_CC_MVS0_CORE_CLK>,
++		 <&videocc VIDEO_CC_MVS1_CORE_CLK>,
++		 <&videocc VIDEO_CC_IRIS_AHB_CLK>;
++	clock-names = "video_xo", "axic", "iface", "axi1",
++		      "core", "vcodec0_core", "cvp_core", "ahb";
++	power-domains = <&rpmhpd SC8180X_MMCX>,
++			<&videocc VENUS_GDSC>,
++			<&videocc VCODEC0_GDSC>,
++			<&videocc VCODEC1_GDSC>;
++	power-domain-names = "mmcx", "venus", "vcodec0", "cvp";
++	iommus = <&apps_smmu 0x2300 0x60>;
++	memory-region = <&video_mem>, <&video_iova>;
++	certe,queue-dma;
++	certe,windows-video-sid;
++	status = "okay";
++};
++
+ &wifi {
+ 	memory-region = <&wlan_mem>;
+ 
