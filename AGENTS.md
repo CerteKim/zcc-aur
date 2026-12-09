@@ -42,7 +42,7 @@ packages/<pkgname>/       每个包一个目录，makepkg 在这里跑
   PKGBUILD
   *.patch                 iio-sensor-proxy-ssc / rmtfs / linux-mibook-mainline
   *.install               pacman 钩子（提示、DKMS 重建、disable 单元）
-  0001..0052-*.patch      linux-mibook-mainline 的补丁集（平铺）
+  0001..0054-*.patch      linux-mibook-mainline 的补丁集（平铺）
   base.config             linux-mibook-mainline：ALARM bring-up 配置
   xiaomi-only.config      在其上的精简片段（含两个不能删的选项，见 §5）
 scripts/
@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 52 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 54 个补丁，
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -159,6 +159,8 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0050 | `soc: qcom: rpmh-rsc: Skip read requests on unsupported platforms`。SC8180X 的 AOSS 不回应 RPMh read：7.3 新增的 regulator 读回会占住 ACTIVE TCS，之后所有写请求都等不到响应，表现为 `qcom-rpmh-regulator ... failed to read VOLTAGE ret = -110` 后启动卡死。这是上游 v2 workaround 的 backport（7.3 尚未合并）：在 `qcom,sm8150`/`qcom,sc8180x` 上直接跳过 read，返回 0（data=0），让 regulator core 按约束写电压而不是去读。 |
 | 0051 | `net: qrtr: ns: keep going when an announcement cannot be sent`。7.3 的 QRTR HELLO gate 在 remoteproc 刚启动、还没有 glink rx intent 时会拒绝 NS 的 broadcast；`announce_servers()` 和 `ctrl_cmd_new_server()` 遇到第一次发送失败就 return，导致 modem/rmtfs 服务公告丢失。改成记录错误后继续。 |
 | 0052 | `net: qrtr: hold control packets behind the HELLO gate instead of dropping them`。把 HELLO 之前发不出去的控制包排队（上限 64），HELLO 成功后按序补发；数据包仍然拒绝，endpoint 消失时清队列。这是 SC8180X modem 每 40 秒 watchdog 崩溃、WiFi 晚 4 分钟才起来的根因；上游 v1 系列，7.3 尚未合并。 |
+| 0053 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: probe the touchscreen with the panel`。固件把 HIMX1234 交接成「已上电但停在待机」：i2c-hid 在 i2c probe 时做的那次上电对已经开着的轨是空操作，地址 probe 被 NAK → `-ENXIO` → 驱动核心只重试 `-EPROBE_DEFER`，于是面板一直不绑定。改成 **panel follower**（`panel = <&display_panel>`，上游 `sdm845-xiaomi-beryllium-ebbg.dts` 同样写法）：i2c-hid 等面板 prepare 之后才上电 + probe，之后触摸的电源跟着面板走（suspend 时 i2c_hid 跳过 `SET_POWER(SLEEP)` 并断轨，resume 时真的重新上电）。`wakeup-source` 随之删掉——i2c-hid 明确拒绝「既是 follower 又是 wakeup source」（会 warn 并强制关掉）。**不需要任何驱动改动**；之前试过的 `power-cycle-on-probe` 属性和 probe 重试全部作废。 |
+| 0054 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the cover USB controller wakeup-capable`。cover 的键盘/触控板在 `usb_mp`（`0xa4f8800` / dwc3 `a400000`）上；板上 DTS 一直没写 `wakeup-source`，dwc3-qcom 于是 `device_init_wakeup(..., false)`，`dwc3_suspend_common()` 每次系统 suspend 都走 `!device_may_wakeup(dwc->dev)` 分支调 `dwc3_core_exit()` —— 控制器和 PHY 全断电，resume 时从零初始化，于是**每次唤醒都 `usb 1-2: reset`**；键盘固件偶尔在 reset 后持续回 `-EOVERFLOW`（`input irq status -75`，~1000 行/秒，几十秒后靠掉线重枚举自愈）。ACPI 对同一控制器（`\_SB.USB2`，`_HID QCOM04A6`，`_S0W=3` + 8 条 `SharedAndWake` + `_DEP PEP0`）声明它是可唤醒的；sc8280xp 等板子同样写 `wakeup-source`。给 `&usb_mp` 补上后 PHY 留在 L2、端口状态保留，a4f8800 不再报 `HS-PHY not in L2`。cover 的设备级 remote wake 仍由 `89-xiaomi-book-cover-usb-wakeup.rules` 关着，不会引入合盖误唤醒；USB-C 的两个控制器（a6/a8）故意没加。 |
 
 ---
 
@@ -197,12 +199,56 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
   `echo 0-004f > /sys/bus/i2c/drivers/i2c_hid_of/bind` 又能好——失败路径把电断了，
   第二次 probe 才是一次真正的掉电重启。
   `xiaomi-book-12.4-config` 里的 `89-xiaomi-touchscreen-bind.rules` +
-  `xiaomi-touchscreen-bind.service` 把这个手动 bind 自动化（带重试）。**根治**要在
-  DT 里补 ACPI `\_SB.PEP0.LPXC` 给 `\_SB.TSC1` 的那段上电时序（GPIO 54 →
-  LDO4_C/LDO12_E → 200 ms → IRQ 122，见 `~/repo/acpi-dumps/dsdt.dsl`）；
-  改 DTB 前先读 `\_SB.TSC1` 的 DSTATE 0/3。
+  `xiaomi-touchscreen-bind.service` 把这个手动 bind 自动化（带重试）。
+  **0053 之后不再需要它**：触摸改成 panel follower，跟着面板 prepare 才上电 +
+  probe（见下一条），helper 留作旧内核的兜底。
+* **唤醒侧现在是跟着面板走的**：触摸是 panel follower，suspend 时面板 unprepare →
+  follower 调 `i2c_hid_core_suspend(force_poweroff=true)`（0029 的 quirk 保证不发
+  `SET_POWER(SLEEP)`）→ 断轨；resume 时面板 prepare → follower 调
+  `i2c_hid_core_resume()` → `power_up()`（真上电边沿）→ `PWR_ON`，所以以前那句
+  `i2c_hid_of 0-004f: PM: failed to resume async: error -6` 应该消失。
+  `xiaomi-book-12.4-config` 里的 `90-xiaomi-touchscreen-rebind.sh` + `--rebind`
+  留作兜底（`drm_panel_add_follower()` 对已 prepare 的面板会**立刻**回调，所以
+  unbind/bind 仍然能触发一次重新初始化）。**根治**仍是 DT 里补 ACPI
+  `\_SB.PEP0.LPXC` 给 `\_SB.TSC1` 的上电时序（GPIO 54 → LDO4_C/LDO12_E → 200 ms →
+  IRQ 122，见 `~/repo/acpi-dumps/dsdt.dsl`）。
+* **cover 的 USB wakeup 默认是开的**：`2717:5032`（键盘/触控板复合设备，本机唯一
+  的非 hub USB 设备）`power/wakeup=enabled`，合盖装包时一次按键就能把机器叫醒，
+  醒来要付 2.1 s 的 resume。`89-xiaomi-book-cover-usb-wakeup.rules` 把它关掉；
+  六个根 hub 本来就是 disabled，所以这等于关掉整机 USB 唤醒来源。盖子的
+  `SW_LID`（input0 = gpio-keys）是另一条路，规则管不到。
 
----
+### 6.1 Book S Iris 硬件解码（`xiaomi-book-iris`）
+
+* **源码托管与发版流程**：内核 DKMS 驱动、VA-API 后端、DT overlay 与 modprobe 默认配置统一托管于
+  [CerteKim/iris-vaapi-sc8180](https://github.com/CerteKim/iris-vaapi-sc8180)（基于上游
+  `CFM880/nabu-iris@6323e318` 与 `CFM880/iris-vaapi@98524792`）。`zcc-aur` 仅保留精简
+  `PKGBUILD`，直接拉取 tag tarball（`v$pkgver.tar.gz`，真实 sha256）。
+  **改驱动先在 `iris-vaapi-sc8180` 提交、同步 `kernel/dkms.conf` 的 `PACKAGE_VERSION` 并打 tag，
+  再更新这里的 `pkgver` / `sha256sums`**（§1.5）。
+* **安装布局与系统前提**：VA-API 后端装到 libva 标准路径 `/usr/lib/dri/msm_drv_video.so`（保留发行版
+  Mesa/libdrm）；DKMS 源码落在 `/usr/src/xiaomi-book-iris-$pkgver`；overlay 落在
+  `/usr/share/xiaomi-book-iris/book-s-iris.dtbo`。依赖 EL1 内核及 headers、启用 Iris 的 DTB、
+  以及本机固件 `qcvss8180.mbn`。固件延迟到首次分配解码缓冲才启动；启动后默认阻止系统 `s2idle`
+  直至重启（`sc_s2idle_test=1` 仅放行一次测试挂起）。
+* **`0.2.0-1`（等价 `0.1.0-60`）实机验收能力**：
+  - **编码与分辨率**：H.264 / HEVC Main / HEVC Main 10（P010）/ VP8 / VP9 Profile 0 / VP9 Profile 2
+    （10-bit P010，含 alt-ref），全编码最高 **4096×4096**（编码仍不可用）。
+  - **数据通路**：8-bit 全编码走单流 `NV12_UBWC` + Turnip Vulkan DMA-BUF 零拷贝（`SYS_UBWC_CONFIG`
+    实测精确匹配 Adreno A680：`channels=8, mal=32, hbb=15`）；10-bit 走导出的线性 `OUTPUT2` 零内核拷贝。
+  - **动态频率与带宽**：`240 / 338 / 365 / 444 / 533 MHz` 多会话聚合 DVFS + MMCX + ICC 投票，
+    空闲自动回落 `240 MHz / MMCX 64`。
+  - **多会话与流内 DRC**：支持 Venus 5.10 硬件上限 **8 路并发活动会话**（2400 MiB IOVA 预算、每会话锁与错误隔离）
+    及流内升降分辨率切换（`SEQ_CHANGED` 三阶段 flush/重配/continue + VP9 帧间 crop）。实机通过 4 路异构并发
+    （H.264 4K + 3×1080p，7.89 s）、8 路满载并发（1.29 s）、H.264 `720p→1080p→720p` 与 HEVC
+    `720p→4K→1080p` DRC，全部逐字节一致且 0 IRQ/会话错误。
+* **几个不能回退的硬坑**：
+  - VP9 Profile 2 初始化查询时固件按 8-bit 算 `SCRATCH_1`，首帧 10-bit 重算会超出；内核须对 VP9 10-bit
+    预留 2× `SCRATCH_1` 空间（4K 约 1.11 MiB）。
+  - VP9 `SEQ_CHANGED` 的 `HFI_PROPERTY_PARAM_FRAME_SIZE.buffer_type` 是固件未初始化栈值，须同主线
+    `iris` 忽略该字段。
+  - 已断开会话的晚到 HFI 回包必须忽略而不能置位全局 `irq_error`；DRC 切换期间旧 CAPTURE 队列
+    `QBUF` 放行 `sizeimage` 检查并在 CAPTURE `STREAMOFF` 清理 `dqbuf_crop_valid`。
 
 ## 7. 历史决策（不要翻案）
 
@@ -218,19 +264,20 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 * **fastrpc 的 remote-heap 补丁不要装回来**：它假定 sensors PD 必须走 remote heap，但本机
   fastrpc 节点没有 `memory-region`，remote-heap 分配会把 DSP 打死（整机起不来）；
   而它想取代的 context-bank 路径在本板本来就是好的。
-* **IRIS/VPU 视频不在补丁集里，DT 里 `venus` 节点保持 `disabled`**。2026-10 在 7.2 上
-  又实测了一轮（含 Windows KMD 逆向），卡点已精确定位，重新开工前先读这段：
+* **内核包的基础 DTB 默认保留 `venus` 为 `disabled`**。Book S 的硬件解码由独立的
+  `xiaomi-book-iris` DKMS 和配套 DT overlay 提供，当前状态见 §6.1。
+  下面是 2026-10 在 7.2 上排查时的历史记录。
   - `MP/0x16` assign **从 EL1 可用**：`src HLOS -> {0x0b:r, HLOS:rw}` 返回 0。6.18 上
     “六组全 -EINVAL”是 `qcom_tzmem` 走 SHM bridge 的差异（7.2 把 sc8180x 放进了
     blocklist、改走普通内存），不是 VTL1 拦截；
   - Venus510 的寄存器布局和主线 sm8250 **不同**：`0xB0000` wrapper 不能碰（第一笔写
     就挂死 NoC），中断状态/掩码/清除在 AON 组 `0xE000C/0xE0010/0xE0014`，AON/BRIC 要写
     `0xE2000=0`、`0xE2010=0`、`0xE0018=0x55`、`0xE0010=0x1F6`；
-  - **不要手动投 video 的 reset**：这台机器的复位归 TZ 的 PAS auth，`reset_control_bulk_*`
-    会让 `qcom_scm_pas_auth_and_reset(9)` 不返回；
-  - 按上面改完：PAS auth、`mem_protect_video_var` 都能过（auth 可能耗时 ~20 s），卡点
-    在固件启动的第一笔 **CPU_CS 写**（`UC_REGION_ADDR`），对应 Windows 独有的 XPU
-    unlock（PIL/6 `TreeDirectPerformUnlockXpu`）；从 Linux 发 PIL/6 已知冻结整机 → 到此为止；
+  - 当时手工投全部 reset 会让 `qcom_scm_pas_auth_and_reset(9)` 不返回。后续在
+    7.3 上验证了现有驱动的两个 branch reset 和 PAS 顺序。
+  - 当时 PAS auth 和 `mem_protect_video_var` 能过，旧 CPU_CS 地址访问会触发
+    external abort 或挂死。从 Linux 调 PIL/6 也曾冻结整机。后续确认 CPU_CS
+    在 `+0xd2000`，沿现有驱动的队列发布与 `CTRL_INIT` 顺序成功启动固件。
   - Windows 侧逆向结论（`qcdxkm8180.sys` 的 Venus510 上电序列、寄存器表）在
     `debug/windows-video/KMD-POWERON.md`（本机，不入库；二进制和反汇编同样不入库）。
 * **`driver_deferred_probe_timeout` 用配置表达，不要改 `drivers/base/dd.c`**（见 §5.1）。
@@ -276,7 +323,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 52 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 54 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与

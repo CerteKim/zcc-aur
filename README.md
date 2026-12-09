@@ -228,11 +228,14 @@ udevadm info /sys/class/input/event4 | grep INTEGRATION   # 应为 internal
 
 | 包 | 内容 |
 |---|---|
-| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.3.tar.xz` + 本目录里 52 个补丁文件（`git format-patch` 的产物）。不带 linux-surface 栈、不带 parked 的 IRIS/VPU 代码。 |
+| **`linux-mibook-mainline`** | 内核（含 `linux-mibook-mainline-headers`）：`cdn.kernel.org` 的 `linux-7.3.tar.xz` + 本目录里 54 个补丁文件（`git format-patch` 的产物）。Iris 硬件解码由下方独立包提供。 |
 | **`ra9530-dkms`** | RA9530 磁吸笔充电器驱动（DKMS，`arch=any`）。装完由 DKMS 为当前内核构建；只装驱动源码，**不改动 `/boot`** —— 设备树节点由内核包的 DTS 提供。 |
+| **`xiaomi-book-iris`** | Book S 12.4 的 Iris DKMS 和 VA-API 硬解（H.264 / HEVC Main / Main10 / VP8 / VP9 Profile 0/2，最高 4096×4096，8 路并发，流内分辨率切换）。libva 自动加载 `/usr/lib/dri/msm_drv_video.so`。需要匹配的 EL1 7.3 内核、headers、启用 Iris 的 DTB 及本机固件。源码在 [iris-vaapi-sc8180](https://github.com/CerteKim/iris-vaapi-sc8180) |
 | **`panel-himax-hx83121a-dkms`** | Himax HX83121A 面板驱动（DKMS，`arch=any`）。**可选**：内核包自带的那份仍会装上并生效，装本包只是为了改 DSC/时序**不用重编内核**。 |
 | **`xiaomi-book-12.4-firmware`** | 厂商固件：ADSP / CDSP / SLPI / MPSS(no-modem) / GPU-zap / WLAN / venus / Adreno 680，外加 `*.jsn` 加载器元数据；**以及把固件放进 initramfs 的 mkinitcpio hook**。这些固件**不在 `linux-firmware` 里**，是从本机 Windows 分区提取的。 |
-| **`xiaomi-book-12.4-config`** | ALSA UCM 配置、WCN3998 蓝牙地址修复（systemd 单元 + udev 规则 + `/etc/conf.d/bluetooth-bdaddr`）、GRUB 的 DTB 菜单项、**把键盘盖输入节点标成 internal 的 udev 规则**（打字时禁触控板）、**RA9530 笔策略守护**（充电阈值 + 停靠时屏蔽笔输入）。 |
+| **`xiaomi-book-12.4-config`** | ALSA UCM 配置、WCN3998 蓝牙地址修复（systemd 单元 + udev 规则 + `/etc/conf.d/bluetooth-bdaddr`）、GRUB 的 DTB 菜单项、**把键盘盖输入节点标成 internal 的 udev 规则**（打字时禁触控板）、**关闭键盘盖 USB remote wakeup**、触控板 fuzz、触摸屏绑定/唤醒重绑兜底、**RA9530 笔策略守护**（充电阈值 + 停靠时屏蔽笔输入）。 |
+| **`xiaomi-book-12.4-greeter`** | **可选**：触控友好登录界面配置（`greetd` + `niri` + `nwg-hello` + `wvkbd` 屏上键盘 + 旋转辅助脚本）。通过 `/etc/greetd/greetd.conf` 覆盖默认 `config.toml`，卸载即可回退。 |
+| **`wvkbd`** | wlroots 屏上键盘（`mobintl` 布局），供 `xiaomi-book-12.4-greeter` 在登录界面打字使用。 |
 | **`xiaomi-book-12.4-sensors`** | **SLPI 传感器栈**：从源码编译的 `hexagonrpcd`（FastRPC 守护进程，上游 `linux-msm/hexagonrpc` v0.5.0）+ SSC 传感器**注册表** + systemd 单元（含 `-R <registry root>`）+ FastRPC udev 规则 + `fastrpc` 用户/组 + 一个 system-sleep hook。没有它，加速度计/光线传感器根本不会出现。 |
 | **`iio-sensor-proxy-ssc`** | 打过两个本地补丁的 `iio-sensor-proxy` 3.9（启动期 claim 竞态 + `ACCEL_MOUNT_MATRIX`）。用 `provides`/`conflicts` **替换**发行版那份。 |
 | **`qrtr` `qmic` `pd-mapper` `rmtfs` `tqftpserv`** | linux-msm 的**高通用户态服务栈**：IPC 路由器（qrtr）、QMI 客户端库（qmic）、保护域映射（pd-mapper）、远端文件系统服务（rmtfs）、给 DSP 供固件的 TFTP 服务（tqftpserv）。`rmtfs` 本地改过一处：单元用 `-r -s -o /var/lib/rmtfs`（EFS 存目录而不是裸分区）。 |
