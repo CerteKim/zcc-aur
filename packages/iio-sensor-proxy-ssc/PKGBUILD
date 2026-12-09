@@ -29,7 +29,7 @@
 
 pkgname=iio-sensor-proxy-ssc
 pkgver=3.9
-pkgrel=1
+pkgrel=2
 pkgdesc="IIO accelerometer sensor to input device proxy (SSC patches for the Xiaomi Book S 12.4)"
 arch=('aarch64')
 url="https://gitlab.freedesktop.org/hadess/iio-sensor-proxy"
