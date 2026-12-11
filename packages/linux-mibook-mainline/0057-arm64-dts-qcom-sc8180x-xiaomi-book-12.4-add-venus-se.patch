@@ -1,0 +1,51 @@
+From bb5bc917bba7f9ec070ce7eb0d93b56622904440 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 10:16:53 +0800
+Subject: [PATCH 57/57] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: add
+ venus-sec-non-pixel node for encoder ARP
+
+Describe the Venus 5.10 secure non-pixel SMMU context bank (SIDs
+0x2304/0x2324/0x2344, QCOM_SCM_VMID_CP_NON_PIXEL) required by the CVP
+ARP engine during H.264/HEVC hardware encoding on EL1. Disabled in the
+EL2 overlay alongside &venus.
+---
+ arch/arm64/boot/dts/qcom/sc8180x-el2.dtso             | 4 ++++
+ arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts | 7 +++++++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso b/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
+index a4581d3154de..3c2166b7b128 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
++++ b/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
+@@ -63,6 +63,10 @@ &venus {
+ 	status = "disabled";
+ };
+ 
++&venus_sec_non_pixel {
++	status = "disabled";
++};
++
+ &videocc {
+ 	status = "disabled";
+ };
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+index 4e5bb4ecc639..c099c1c6be6a 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -1030,6 +1030,13 @@ &remoteproc_mpss {
+ };
+ 
+ &soc {
++	venus_sec_non_pixel: venus-sec-non-pixel {
++		compatible = "certe,sc8180x-venus-sec-non-pixel";
++		iommus = <&apps_smmu 0x2304 0x60>;
++		qcom,secure-vmid = <QCOM_SCM_VMID_CP_NON_PIXEL>;
++		status = "okay";
++	};
++
+ 	slimbam: dma-controller@17184000 {
+ 		compatible = "qcom,bam-v1.7.4", "qcom,bam-v1.7.0";
+ 		reg = <0x0 0x17184000 0x0 0x2a000>;
+-- 
+2.56.1
+

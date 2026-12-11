@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 55 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 57 个补丁，
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -162,6 +162,8 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0053 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: probe the touchscreen with the panel`。固件把 HIMX1234 交接成「已上电但停在待机」：i2c-hid 在 i2c probe 时做的那次上电对已经开着的轨是空操作，地址 probe 被 NAK → `-ENXIO` → 驱动核心只重试 `-EPROBE_DEFER`，于是面板一直不绑定。改成 **panel follower**（`panel = <&display_panel>`，上游 `sdm845-xiaomi-beryllium-ebbg.dts` 同样写法）：i2c-hid 等面板 prepare 之后才上电 + probe，之后触摸的电源跟着面板走（suspend 时 i2c_hid 跳过 `SET_POWER(SLEEP)` 并断轨，resume 时真的重新上电）。`wakeup-source` 随之删掉——i2c-hid 明确拒绝「既是 follower 又是 wakeup source」（会 warn 并强制关掉）。**不需要任何驱动改动**；之前试过的 `power-cycle-on-probe` 属性和 probe 重试全部作废。 |
 | 0054 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: keep the cover USB controller wakeup-capable`。cover 的键盘/触控板在 `usb_mp`（`0xa4f8800` / dwc3 `a400000`）上；板上 DTS 一直没写 `wakeup-source`，dwc3-qcom 于是 `device_init_wakeup(..., false)`，`dwc3_suspend_common()` 每次系统 suspend 都走 `!device_may_wakeup(dwc->dev)` 分支调 `dwc3_core_exit()` —— 控制器和 PHY 全断电，resume 时从零初始化，于是**每次唤醒都 `usb 1-2: reset`**；键盘固件偶尔在 reset 后持续回 `-EOVERFLOW`（`input irq status -75`，~1000 行/秒，几十秒后靠掉线重枚举自愈）。ACPI 对同一控制器（`\_SB.USB2`，`_HID QCOM04A6`，`_S0W=3` + 8 条 `SharedAndWake` + `_DEP PEP0`）声明它是可唤醒的；sc8280xp 等板子同样写 `wakeup-source`。给 `&usb_mp` 补上后 PHY 留在 L2、端口状态保留，a4f8800 不再报 `HS-PHY not in L2`。cover 的设备级 remote wake 仍由 `89-xiaomi-book-cover-usb-wakeup.rules` 关着，不会引入合盖误唤醒；USB-C 的两个控制器（a6/a8）故意没加。 |
 | 0055 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable venus for out-of-tree Iris DKMS`。在 EL1 板级 DTS 中默认启用 `&venus`（`compatible = "certe,sc8180x-vpu-diag"`、`iommus = <&apps_smmu 0x2300 0x60>`、`vpu-diag-iova` 保留区，与 `book-s-iris.dtso` 一致），使 `xiaomi-book-iris` DKMS 开机自动探测、无需再手叠 DTB 或手写 GRUB 条目；未装 Iris 包时无主线驱动匹配该 compatible、零副作用。EL2 overlay（`sc8180x-el2.dtso`）显式保持 `&venus` 为 `disabled`。 |
+| 0056 | `iommu/arm-smmu-qcom: share stage-1 pagetables with qcom,secure-vmid`。SC8180X 固件 `qcvss8180.mbn` 在编码会话里无条件把 CVP `CP_STATUS.ARP_CP_EN` 置 1，导致编码器 `HFI_BUFFER_INTERNAL_PERSIST`（0x4，ARP）必须放在 `VMID_CP_NON_PIXEL`（`0xB`）权限的安全 SMMU context bank 里。按 msm-4.14 `arm_smmu_assign_table()` 的方式，在 `qcom_smmu_cfg_probe` / `qcom_smmu_init_context` 中解析节点上的 `qcom,secure-vmid` 属性，通过 `qcom_scm_assign_mem()` 将该 context bank 的 Stage-1 页表页共享为 `{HLOS: RW, secure_vmid: RO}`，使 QSMMU-v500 硬件可走 `VMID_CP_NON_PIXEL` 翻译表而不触发安全违例。 |
+| 0057 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: add venus-sec-non-pixel node for encoder ARP`。在 EL1 板级 DTS 新增 `venus-sec-non-pixel` 节点（`compatible = "certe,sc8180x-venus-sec-non-pixel"`、`iommus = <&apps_smmu 0x2304 0x60>`、`qcom,secure-vmid = <0xb>`，SID 来自本机 ACPI IORT `\_SB.GPU0` `0x40bxxxx`），供 `xiaomi-book-iris` `0.3.0+` 编码器分配 `CP_NONPIXEL` ARP 缓冲；EL2 overlay 保持其 `disabled`。 |
 
 ---
 
@@ -221,7 +223,7 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
   六个根 hub 本来就是 disabled，所以这等于关掉整机 USB 唤醒来源。盖子的
   `SW_LID`（input0 = gpio-keys）是另一条路，规则管不到。
 
-### 6.1 Book S Iris 硬件解码（`xiaomi-book-iris`）
+### 6.1 Book S Iris 硬件编解码（`xiaomi-book-iris`）
 
 * **源码托管与发版流程**：内核 DKMS 驱动、VA-API 后端、DT overlay 与 modprobe 默认配置统一托管于
   [CerteKim/iris-vaapi-sc8180](https://github.com/CerteKim/iris-vaapi-sc8180)（基于上游
@@ -232,16 +234,33 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 * **安装布局与系统前提**：VA-API 后端装到 libva 标准路径 `/usr/lib/dri/msm_drv_video.so`（保留发行版
   Mesa/libdrm）；DKMS 源码落在 `/usr/src/xiaomi-book-iris-$pkgver`；overlay 落在
   `/usr/share/xiaomi-book-iris/book-s-iris.dtbo`。依赖 EL1 内核及 headers、启用 Iris 的 DTB、
-  以及本机固件 `qcvss8180.mbn`。固件延迟到首次分配解码缓冲才启动；启动后默认阻止系统 `s2idle`
+  以及本机固件 `qcvss8180.mbn`。固件延迟到首次分配编解码缓冲才启动；启动后默认阻止系统 `s2idle`
   直至重启（`sc_s2idle_test=1` 仅放行一次测试挂起）。
-* **`0.2.0-1`（等价 `0.1.0-60`）实机验收能力**：
-  - **编码与分辨率**：H.264 / HEVC Main / HEVC Main 10（P010）/ VP8 / VP9 Profile 0 / VP9 Profile 2
-    （10-bit P010，含 alt-ref），全编码最高 **4096×4096**（编码仍不可用）。
-  - **数据通路**：8-bit 全编码走单流 `NV12_UBWC` + Turnip Vulkan DMA-BUF 零拷贝（`SYS_UBWC_CONFIG`
+* **`0.6.0-1` 实机验收能力**：
+  - **硬件解码（`/dev/video0`，VA-API + V4L2 M2M）**：H.264 / HEVC Main / HEVC Main 10（P010）/ VP8 /
+    VP9 Profile 0 / VP9 Profile 2（10-bit P010，含 alt-ref），全编码最高 **4096×4096**。
+  - **硬件编码（`/dev/video1`，VA-API `VAEntrypointEncSlice` + V4L2 M2M）**：线性 `NV12` 与压缩
+    `NV12_UBWC`（`V4L2_PIX_FMT_QC08C`，支持 `VIDIOC_EXPBUF` 与 Turnip `vpu_vk_copy_nv12_to_ubwc`）→
+    H.264（ConstrainedBaseline / Main / High）/ HEVC Main，最高 **4096×4096**、最高 **160 Mbps**
+    （CBR / VBR / CQP），支持动态码率、动态帧率与 `FORCE_KEY_FRAME`（IDR）。依赖
+    `linux-mibook-mainline 7.3-8+` 的 `venus-sec-non-pixel` 节点与 `qcom,secure-vmid` Stage-1 页表共享
+    （在旧内核上驱动自动跳过注册 `/dev/video1`、仅启用解码以保证兼容）。
+  - **硬件 VPP（`VAProfileNone` / `VAEntrypointVideoProc`）**：基于 Adreno FD680 GLES3 +
+    `EGL_EXT_image_dma_buf_import_modifiers` + 64 槽 LRU `EGLImage/GLuint` 缓存（surface 销毁自动回收）
+    实现零拷贝 DMA-BUF `BGRA/RGBA/BGRX/RGBX <-> NV12`（含 `GL_TEXTURE_EXTERNAL_OES` 原生 `NV12_UBWC`
+    硬件采样）与双线性缩放/裁剪，打通 Chrome `VaapiVideoEncodeAccelerator` 与 FFmpeg `scale_vaapi` 全硬件管线。
+  - **全零拷贝与 4K 吞吐实测**：编码输入/输出全零拷贝（8 槽异步管线 + 4K50/60 编码 `6.4 GB/s`
+    `video-mem` 带宽投票 + 批量 `SET_PROPERTY`）。实机通过 V4L2 M2M 4K60（H.264 **49.7 fps** / HEVC
+    **50.3 fps**）、VA-API HEVC 4K60（**33.6 fps**，39.9 dB，`in_zc=60 cap_zc=60`）、VA-API H.264
+    4K60（**30.2 fps**，39.4 dB）、VA-API HEVC 4K60 100 Mbps（**30.1 fps**，49.9 dB）、端到端
+    `NV12_UBWC` 编码（`VPU_ENC_UBWC=1`：1080p60 **66.1 fps** / 40.7 dB、4K60 **30.6 fps** / 39.9 dB）、
+    缓存硬件 VPP `BGRA 1080p -> 720p NV12 -> h264_vaapi`（**62.6–63.7 fps**，较无缓存 +40%）及空闲降频至
+    `240 MHz / MMCX 64`。
+  - **数据通路**：8-bit 解码全编码走单流 `NV12_UBWC` + Turnip Vulkan DMA-BUF 零拷贝（`SYS_UBWC_CONFIG`
     实测精确匹配 Adreno A680：`channels=8, mal=32, hbb=15`）；10-bit 走导出的线性 `OUTPUT2` 零内核拷贝。
   - **动态频率与带宽**：`240 / 338 / 365 / 444 / 533 MHz` 多会话聚合 DVFS + MMCX + ICC 投票，
     空闲自动回落 `240 MHz / MMCX 64`。
-  - **多会话与流内 DRC**：支持 Venus 5.10 硬件上限 **8 路并发活动会话**（2400 MiB IOVA 预算、每会话锁与错误隔离）
+  - **多会话与流内 DRC**：支持 Venus 5.10 硬件上限 **16 路并发活动会话**（2400 MiB IOVA 预算、每会话锁与错误隔离）
     及流内升降分辨率切换（`SEQ_CHANGED` 三阶段 flush/重配/continue + VP9 帧间 crop）。实机通过 4 路异构并发
     （H.264 4K + 3×1080p，7.89 s）、8 路满载并发（1.29 s）、H.264 `720p→1080p→720p` 与 HEVC
     `720p→4K→1080p` DRC，全部逐字节一致且 0 IRQ/会话错误。
@@ -252,6 +271,14 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
     `iris` 忽略该字段。
   - 已断开会话的晚到 HFI 回包必须忽略而不能置位全局 `irq_error`；DRC 切换期间旧 CAPTURE 队列
     `QBUF` 放行 `sizeimage` 检查并在 CAPTURE `STREAMOFF` 清理 `dqbuf_crop_valid`。
+  - 编码器 `HFI_BUFFER_INTERNAL_PERSIST`（0x4，ARP）必须通过 `qcom_scm_assign_mem(HLOS -> CP_NON_PIXEL)`
+    分配并映射到 `venus-sec-non-pixel`（`0x2304 0x60`）的 `CP_NONPIXEL` IOVA（`0x01000000+`），且在移交
+    `CP_NON_PIXEL` 前**必须**用 `dma_map_single(..., DMA_TO_DEVICE)` 把清零后的 CPU 缓存 clean 到 DRAM（PoC），
+    否则非一致性的 Venus/CVP 会读到物理页残留脏数据并触发 CVP access fault。
+  - 编码器 `OUTPUT` 码流缓存 ring 必须使用 `DMA_BIDIRECTIONAL`（映射 `IOMMU_READ | IOMMU_WRITE`），
+    不可用仅映射写权限的 `DMA_FROM_DEVICE`，否则固件读回码流头时触发挂起。
+  - VA-API 设备探测（`vaapi/src/platform/qcom/iris.c`）在 `/dev/video0` 与 `/dev/video1` 共存时必须按
+    sysfs `name` 筛选解码节点（`"qcom-iris-decoder"` / `"Iris Decoder"`），不可假定只有单个 `video*` 节点。
 
 ## 7. 历史决策（不要翻案）
 
