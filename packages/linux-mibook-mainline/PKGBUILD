@@ -21,8 +21,8 @@
 # timeout work).
 
 pkgbase="linux-mibook-mainline"
-pkgver="7.3"
-pkgrel="9"
+pkgver="7.3.8"
+pkgrel="1"
 
 _pkgdesc="Linux Xiaomi Book S 12.4 (mainline ${pkgver} + patch set)"
 _dtbs=("qcom/sc8180x-xiaomi-book-12.4.dtb"
@@ -43,7 +43,7 @@ source=(
     "${pkgbase}.preset"
     "${_patches[@]}"
 )
-sha256sums=('87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953'
+sha256sums=('92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec'
             'SKIP'
             'SKIP'
             'SKIP'

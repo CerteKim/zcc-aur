@@ -40,17 +40,17 @@ index e7b3647424b8..071fa980fae2 100644
   * @qrtr_tx_lock: lock for qrtr_tx_flow inserts
   * @hello_sent: hello packet send successful
 + * @tx_backlog: control packets waiting for the hello to be sent
+  * @hello_rcvd: remote has sent a hello packet
   * @rx_queue: receive queue
   * @item: list item for broadcast list
-  * @say_hello: delayed work for sending hello packet
-@@ -136,6 +137,7 @@ struct qrtr_node {
+@@ -137,6 +138,7 @@ struct qrtr_node {
  	struct mutex qrtr_tx_lock; /* for qrtr_tx_flow */
  
  	bool hello_sent;
 +	struct sk_buff_head tx_backlog;
+ 	bool hello_rcvd;
  
  	struct sk_buff_head rx_queue;
- 	struct list_head item;
 @@ -195,6 +197,7 @@ static void __qrtr_node_release(struct kref *kref)
  
  	cancel_delayed_work_sync(&node->say_hello);
