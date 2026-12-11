@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 13:32:00 +0800
+Subject: [PATCH 60/61] WIP: ASoC: qcom: sdm845/q6afe: SC8180X DP audio bring-up experiment
+
+Experimental DP audio bring-up on SC8180X:
+- sdm845.c: wire DISPLAY_PORT_RX DAI, DP0 Jack setup, and pre-prepare
+  codec DAI before q6afe.
+- q6afe.c: send SC8180X Windows driver private AFE params 0x102b5 and
+  0x102b6 (discovered in qcadcm8180.sys) before DEVICE_START on 0x6020.
+
+Status: 0x102b5 and 0x102b6 return 0 from ADSP, but AFE_PORT_CMD_DEVICE_START
+(0x100e5) on port 0x6020 still times out (-110) followed by ADSP_EALREADY (0x9).
+---
+diff --git a/sound/soc/qcom/sdm845.c b/sound/soc/qcom/sdm845.c
+--- a/sound/soc/qcom/sdm845.c
++++ b/sound/soc/qcom/sdm845.c
+@@ -35,6 +35,7 @@
+ 
+ struct sdm845_snd_data {
+ 	struct snd_soc_jack jack;
++	struct snd_soc_jack dp_jack;
+ 	bool jack_setup;
+ 	bool xiaomi_book_12_4;
+ 	bool slim_port_setup;
+@@ -245,6 +246,7 @@
+ 		break;
+ 	case QUATERNARY_MI2S_RX:
+ 	case SECONDARY_MI2S_RX:
++	case DISPLAY_PORT_RX:
+ 		break;
+ 	default:
+ 		pr_err("%s: invalid dai id 0x%x\n", __func__, cpu_dai->id);
+@@ -391,6 +393,8 @@
+ 		pdata->slim_port_setup = true;
+ 
+ 		break;
++	case DISPLAY_PORT_RX:
++		return qcom_snd_dp_jack_setup(rtd, &pdata->dp_jack, 0);
+ 	default:
+ 		break;
+ 	}
+@@ -483,6 +487,7 @@
+ 		}
+ 		break;
+ 	case SLIMBUS_0_RX...SLIMBUS_6_TX:
++	case DISPLAY_PORT_RX:
+ 		break;
+ 
+ 	default:
+@@ -531,6 +536,7 @@
+ 		break;
+ 	case SLIMBUS_0_RX...SLIMBUS_6_TX:
+ 	case QUATERNARY_MI2S_RX:
++	case DISPLAY_PORT_RX:
+ 		break;
+ 
+ 	default:
+@@ -547,6 +553,17 @@
+ 	struct sdm845_snd_data *data = snd_soc_card_get_drvdata(rtd->card);
+ 	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
+ 
++	if (cpu_dai->id == DISPLAY_PORT_RX) {
++		struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
++		int ret;
++
++		dev_info(rtd->card->dev, "pre-preparing DP codec_dai %s before q6afe\n",
++			 codec_dai->name);
++		ret = snd_soc_dai_prepare(codec_dai, substream);
++		if (ret < 0)
++			dev_err(rtd->card->dev, "pre-prepare DP codec_dai failed: %d\n", ret);
++	}
++
+ 	return qcom_snd_sdw_prepare(substream, &data->stream_prepared[cpu_dai->id]);
+ }
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+--- a/sound/soc/qcom/qdsp6/q6afe.c
++++ b/sound/soc/qcom/qdsp6/q6afe.c
+@@ -31,6 +31,13 @@
+ #define AFE_SVC_CMD_SET_PARAM		0x000100f3
+ #define AFE_PORT_CMDRSP_GET_PARAM_V2	0x00010106
+ #define AFE_PARAM_ID_HDMI_CONFIG	0x00010210
++#define AFE_PARAM_ID_HDMI_DP_B5		0x000102B5
++#define AFE_PARAM_ID_HDMI_DP_B6		0x000102B6
++
++static unsigned int dp_b5;
++module_param(dp_b5, uint, 0644);
++static unsigned int dp_b6;
++module_param(dp_b6, uint, 0644);
+ #define AFE_MODULE_AUDIO_DEV_INTERFACE	0x0001020C
+ #define AFE_MODULE_TDM			0x0001028A
+ 
+@@ -382,7 +389,7 @@
+ #define AFE_API_VERSION_SLOT_MAPPING_CONFIG	1
+ #define AFE_API_VERSION_CODEC_DMA_CONFIG	1
+ 
+-#define TIMEOUT_MS 3000
++#define TIMEOUT_MS 6000
+ #define AFE_CMD_RESP_AVAIL	0
+ #define AFE_CMD_RESP_NONE	1
+ #define AFE_CLK_TOKEN		1024
+@@ -1719,10 +1726,32 @@
+ 				       AFE_MODULE_AUDIO_DEV_INTERFACE,
+ 				       sizeof(port->port_cfg));
+ 	if (ret) {
+-		dev_err(afe->dev, "AFE enable for port 0x%x failed %d\n",
++		dev_err(afe->dev, "AFE set_param_v2 for port 0x%x failed %d\n",
+ 			port_id, ret);
+ 		return ret;
+ 	}
++	if (port_id == AFE_PORT_ID_HDMI_OVER_DP_RX) {
++		struct {
++			u32 minor_version;
++			u32 value;
++		} __packed dp_cfg;
++
++		dp_cfg.minor_version = 1;
++		dp_cfg.value = dp_b5;
++		ret = q6afe_port_set_param_v2(port, &dp_cfg,
++					      AFE_PARAM_ID_HDMI_DP_B5,
++					      AFE_MODULE_AUDIO_DEV_INTERFACE,
++					      sizeof(dp_cfg));
++		dev_info(afe->dev, "AFE param 0x102b5 (val=%u) ret=%d\n", dp_b5, ret);
++
++		dp_cfg.minor_version = 1;
++		dp_cfg.value = dp_b6;
++		ret = q6afe_port_set_param_v2(port, &dp_cfg,
++					      AFE_PARAM_ID_HDMI_DP_B6,
++					      AFE_MODULE_AUDIO_DEV_INTERFACE,
++					      sizeof(dp_cfg));
++		dev_info(afe->dev, "AFE param 0x102b6 (val=%u) ret=%d\n", dp_b6, ret);
++	}
+ 
+ 	if (port->scfg) {
+ 		ret  = q6afe_port_set_param_v2(port, port->scfg,
+-- 
+2.56.1
