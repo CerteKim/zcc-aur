@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 13:32:00 +0800
+Subject: [PATCH 58/59] soc: qcom: pmic_glink_altmode: fix SC8180X DP altmode
+ handling
+
+Fix four issues breaking USB-C DisplayPort Alt Mode on SC8180X:
+
+1. pmic_glink_altmode_sc8180xp_notify() never populated alt_port->mux_ctrl
+   after the mux_ctrl state machine rework, leaving it stuck at
+   MUX_CTRL_STATE_NO_CONN (0) so pmic_glink_altmode_worker() always drove
+   the SBU mux into SAFE mode instead of calling enable_dp().
+2. Only mux == 2 (DP 4-lane) was mapped to USB_TYPEC_DP_SID, ignoring
+   mux == 3 (MUX_CTRL_STATE_USB3_DP) used by USB+HDMI/DP hubs.
+3. Convert SC8180X pin assignment (DPAM_HPD_A=1-based) to the 0-based
+   TYPEC_MODAL_STATE() offset just like sc8280xp_notify().
+4. On cable unplug, SC8180X reports mux=0 with svid=0 (unlike SC8280XP
+   which keeps svid=DP); notify drm_aux_hpd_bridge disconnected in the
+   MUX_CTRL_STATE_NO_CONN branch so DP shuts down cleanly and flipping
+   the cable does not reset an active QMP DP PHY.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/soc/qcom/pmic_glink_altmode.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -384,6 +384,8 @@
+ 		pmic_glink_altmode_enable_usb(altmode, alt_port);
+ 	} else if (alt_port->mux_ctrl == MUX_CTRL_STATE_NO_CONN) {
+ 		pmic_glink_altmode_safe(altmode, alt_port);
++		drm_aux_hpd_bridge_notify(&alt_port->bridge->dev,
++					  connector_status_disconnected);
+ 	} else {
+ 		dev_err(altmode->dev, "Got unknown mux_ctrl: %u on port %u, forcing safe mode\n",
+ 			alt_port->mux_ctrl, alt_port->index);
+@@ -438,7 +440,12 @@
+ 	hpd_state = FIELD_GET(SC8180X_HPD_STATE_MASK, notification);
+ 	hpd_irq = FIELD_GET(SC8180X_HPD_IRQ_MASK, notification);
+ 
+-	svid = mux == 2 ? USB_TYPEC_DP_SID : 0;
++	svid = (mux == MUX_CTRL_STATE_DP4LN || mux == MUX_CTRL_STATE_USB3_DP) ?
++		USB_TYPEC_DP_SID : 0;
++
++	dev_dbg(altmode->dev,
++		"sc8180x notify: raw=0x%08x port=%u orient=%u mux=%u mode=%u hpd=%u irq=%u svid=0x%04x\n",
++		notification, port, orientation, mux, mode, hpd_state, hpd_irq, svid);
+ 
+ 	if (port >= ARRAY_SIZE(altmode->ports) || !altmode->ports[port].altmode) {
+ 		dev_dbg(altmode->dev, "notification on undefined port %d\n", port);
+@@ -448,7 +455,8 @@
+ 	alt_port = &altmode->ports[port];
+ 	alt_port->orientation = pmic_glink_altmode_orientation(orientation);
+ 	alt_port->svid = svid;
+-	alt_port->mode = mode;
++	alt_port->mux_ctrl = mux;
++	alt_port->mode = mode ? mode - DPAM_HPD_A : 0;
+ 	alt_port->hpd_state = hpd_state;
+ 	alt_port->hpd_irq = hpd_irq;
+ 	schedule_work(&alt_port->work);
+-- 
+2.56.1

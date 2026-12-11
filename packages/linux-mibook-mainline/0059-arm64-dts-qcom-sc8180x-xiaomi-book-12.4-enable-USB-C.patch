@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 13:32:01 +0800
+Subject: [PATCH 59/59] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable
+ USB-C DisplayPort output
+
+Enable mdss_dp0 and wire it to usb_prim_qmpphy_dp_in (2 data lanes,
+matching sc8180x-primus and sc8180x-lenovo-flex-5g) for external display
+output on the USB-C port. Also fix the swapped vdda-phy/vdda-pll
+regulator supplies on usb_prim_qmpphy (0.88V phy / 1.2V pll).
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ .../boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts   | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -812,6 +812,15 @@
+ 	status = "okay";
+ };
+ 
++&mdss_dp0 {
++	status = "okay";
++};
++
++&mdss_dp0_out {
++	data-lanes = <0 1>;
++	remote-endpoint = <&usb_prim_qmpphy_dp_in>;
++};
++
+ &mdss_dsi0 {
+ 	status = "okay";
+ 	vdda-supply = <&vreg_l3c_1p2>;
+@@ -1265,8 +1274,8 @@
+ };
+ 
+ &usb_prim_qmpphy {
+-	vdda-phy-supply = <&vreg_l3c_1p2>;
+-	vdda-pll-supply = <&vreg_l5e_0p88>;
++	vdda-phy-supply = <&vreg_l5e_0p88>;
++	vdda-pll-supply = <&vreg_l3c_1p2>;
+ 
+ 	orientation-switch;
+ 
+@@ -1285,6 +1294,10 @@
+ 	remote-endpoint = <&pmic_glink_con0_hs>;
+ };
+ 
++&usb_prim_qmpphy_dp_in {
++	remote-endpoint = <&mdss_dp0_out>;
++};
++
+ &usb_prim_qmpphy_out {
+ 	remote-endpoint = <&pmic_glink_con0_ss>;
+ };
+-- 
+2.56.1

@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 57 个补丁，
+* 源是 `cdn.kernel.org` 的 `linux-7.3.tar.xz`，delta 是平铺的 59 个补丁，
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -164,6 +164,8 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0055 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable venus for out-of-tree Iris DKMS`。在 EL1 板级 DTS 中默认启用 `&venus`（`compatible = "certe,sc8180x-vpu-diag"`、`iommus = <&apps_smmu 0x2300 0x60>`、`vpu-diag-iova` 保留区，与 `book-s-iris.dtso` 一致），使 `xiaomi-book-iris` DKMS 开机自动探测、无需再手叠 DTB 或手写 GRUB 条目；未装 Iris 包时无主线驱动匹配该 compatible、零副作用。EL2 overlay（`sc8180x-el2.dtso`）显式保持 `&venus` 为 `disabled`。 |
 | 0056 | `iommu/arm-smmu-qcom: share stage-1 pagetables with qcom,secure-vmid`。SC8180X 固件 `qcvss8180.mbn` 在编码会话里无条件把 CVP `CP_STATUS.ARP_CP_EN` 置 1，导致编码器 `HFI_BUFFER_INTERNAL_PERSIST`（0x4，ARP）必须放在 `VMID_CP_NON_PIXEL`（`0xB`）权限的安全 SMMU context bank 里。按 msm-4.14 `arm_smmu_assign_table()` 的方式，在 `qcom_smmu_cfg_probe` / `qcom_smmu_init_context` 中解析节点上的 `qcom,secure-vmid` 属性，通过 `qcom_scm_assign_mem()` 将该 context bank 的 Stage-1 页表页共享为 `{HLOS: RW, secure_vmid: RO}`，使 QSMMU-v500 硬件可走 `VMID_CP_NON_PIXEL` 翻译表而不触发安全违例。 |
 | 0057 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: add venus-sec-non-pixel node for encoder ARP`。在 EL1 板级 DTS 新增 `venus-sec-non-pixel` 节点（`compatible = "certe,sc8180x-venus-sec-non-pixel"`、`iommus = <&apps_smmu 0x2304 0x60>`、`qcom,secure-vmid = <0xb>`，SID 来自本机 ACPI IORT `\_SB.GPU0` `0x40bxxxx`），供 `xiaomi-book-iris` `0.3.0+` 编码器分配 `CP_NONPIXEL` ARP 缓冲；EL2 overlay 保持其 `disabled`。 |
+| 0058 | `soc: qcom: pmic_glink_altmode: fix SC8180X DP altmode handling`。修复 7.3 主线在 SC8180X 上的 4 处 USB-C DP Alt Mode 缺陷：（1）`pmic_glink_altmode_sc8180xp_notify()` 漏设 `alt_port->mux_ctrl = mux`，导致 `mux_ctrl` 恒为 0（`NO_CONN`），worker 永远把 SBU mux 切到 `SAFE` 而从不调 `enable_dp()`；（2）`svid` 原只认 `mux == 2`（4-lane DP），补上 `mux == 3`（`MUX_CTRL_STATE_USB3_DP`，带 USB 的 HDMI/DP 扩展坞）；（3）SC8180X 的 `mode`（1-based `DPAM_HPD_A`）同步减 `DPAM_HPD_A` 对齐 0-based `TYPEC_MODAL_STATE()`；（4）拔线时 SC8180X 报 `mux=0, svid=0`，在 `MUX_CTRL_STATE_NO_CONN` 分支补发 `drm_aux_hpd_bridge_notify(disconnected)`，消除拔出后幽灵副屏并防止翻面反插时 `qmp_combo_typec_switch_set()` 在 DP 仍运行状态下硬复位 PHY 触发看门狗重启。**通用主线回归，值得发上游**。 |
+| 0059 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable USB-C DisplayPort output`。经本机 ACPI DSDT（`\_SB.UCS0`）核实 Port 0 的 orientation/SBU mux GPIO（38/152/100）与现有 DTS 一致且无外置 retimer；启用 `&mdss_dp0` 并将其 `mdss_dp0_out`（`data-lanes = <0 1>`）与 `&usb_prim_qmpphy_dp_in` 互连，同时修正 `&usb_prim_qmpphy` 写反的 `vdda-phy-supply`（`0p88`）/`vdda-pll-supply`（`1p2`）。实机验收正插、反插、热插拔与直接拔出均正常。 |
 
 ---
 
@@ -318,6 +320,13 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
   `std` 与 `abl` 两种 SCM 后端对 `pas_id=12` 都是"返回成功但核不启动"。电源域、
   metadata、加载顺序、启动顺序都已实测排除；在 EBS 阶段发 `PAS_SHUTDOWN` 会挂死整机。
   要传感器就回 EL1，要 KVM 就进 EL2，二者在这台机器上互斥。
+* **SC8180X Type-C DP 音频暂缓（实验保存在 `exp/dp-audio` 分支）**：2026-12-11 实机排查发现，
+  虽然 `sound` 节点挂载 `MultiMedia4` + `q6afedai DISPLAY_PORT_RX` + `mdss_dp0` 后能正常暴露
+  `hw:0,3` 与 `DP0 Jack`（且 `DP0 Jack` 热插拔状态准确），但播放时 `q6afe` 向 ADSP 发送
+  `AFE_PORT_CMD_DEVICE_START`（`0x100e5`）启动 `AFE_PORT_ID_HDMI_OVER_DP_RX`（`0x6020`）会无条件超时（`-110`，3s 与 6s 均超时），紧接着重试返回 `ADSP_EALREADY`（`0x9`），并拖住 PipeWire 导致整机无声。
+  - 已排除 ASoC `prepare` 顺序问题（在 `sdm845_snd_prepare()` 中提前调用 `msm_dp_audio_prepare()` 打开 `MMSS_DP_AUDIO_CFG` 仍同样超时）。
+  - 反汇编 Windows 音频驱动 `qcadcm8180.sys`（`0x14007bb78`）发现 Windows 在 `AFE_PARAM_ID_HDMI_CONFIG`（`0x10210`）之外还打包发送了两个 8 字节私有参数 `0x000102B5` 与 `0x000102B6`（`{ u32 minor_version = 1; u32 value; }`）；实测 `qcadsp8180.mbn` 接受这两个参数（均返回 `0`），但遍历 `(0..2, 0..1)` 后 `0x100e5` 仍超时。
+  - 后续若继续攻克，需在 `qcadcm8180.sys` 中追踪 `[x20+60]`/`[x20+64]` 的来源并结合 `qcdxkm8180.sys` 的 DP 音频协作流程；上游 `sc8180x-primus` 与 `sc8180x-lenovo-flex-5g` 目前也均未启用 DP 音频。
 * **GRUB 核是手工资产**：不要试图用 `grub-install`「修好」它。
 
 ---
@@ -356,7 +365,7 @@ git grep -nE 'SYSTEM-CONFIG|maintainer/|sync-panel-dkms|make-(firmware|sensors-r
 
 另外：
 
-* 改了内核补丁集 → 确认 55 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
+* 改了内核补丁集 → 确认 59 个补丁**编号连续**且 `linux-mibook-mainline/PKGBUILD`
   的 `_patches` glob 能匹配到它们；
 * 改了 `09_xiaomi_book_dtb` → 用假 `/boot` 验证 §6 里的三种情况；
 * bump 了 `pkgver`/`pkgrel` → 同步 `dkms.conf` 的 `PACKAGE_VERSION`（DKMS 包）与
