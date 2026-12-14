@@ -1,0 +1,35 @@
+From 9f4ec5f7ec4afff6076782a967a86e6e46ded5d1 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 13:10:29 +0800
+Subject: [PATCH] arm64: dts: qcom: sc8180x-el2: keep pmic-glink and mdss_dp0
+ enabled
+
+Now that ADSP attaches reliably in EL2 via qebspil, keep pmic-glink (battery, charging, Type-C altmode) and mdss_dp0 (USB-C DisplayPort) enabled in the EL2 overlay.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ arch/arm64/boot/dts/qcom/sc8180x-el2.dtso | 8 --------
+ 1 file changed, 8 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso b/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
+index fc62a64d3b03..1f10899430db 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
++++ b/arch/arm64/boot/dts/qcom/sc8180x-el2.dtso
+@@ -104,14 +104,6 @@ &wifi {
+ 	qcom,msa-fixed-perm;
+ };
+ 
+-&{/pmic-glink} {
+-	status = "disabled";
+-};
+-
+-&mdss_dp0 {
+-	status = "disabled";
+-};
+-
+ &{/soc@0/lmh@18350800} {
+ 	status = "disabled";
+ };
+-- 
+2.56.1
+

@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:50:00 +0800
+Subject: [PATCH 58/64] drm/bridge: aux-hpd-bridge: cache and replay HPD status
+ on hpd_enable
+
+When a USB-C DisplayPort display is already connected at boot time,
+pmic_glink_altmode can deliver drm_aux_hpd_bridge_notify(connected)
+before msm loads and attaches the bridge chain, causing the initial
+hotplug event to be dropped.
+
+Cache the last reported connector status and replay it from
+.hpd_enable() when a display is already connected.
+
+Adapted from kanco107/googlebookos-xiaomi-book-s-12.4.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/gpu/drm/bridge/aux-hpd-bridge.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/drivers/gpu/drm/bridge/aux-hpd-bridge.c b/drivers/gpu/drm/bridge/aux-hpd-bridge.c
+index 1111111..2222222 100644
+--- a/drivers/gpu/drm/bridge/aux-hpd-bridge.c
++++ b/drivers/gpu/drm/bridge/aux-hpd-bridge.c
+@@ -18,6 +18,7 @@ static DEFINE_IDA(drm_aux_hpd_bridge_ida);
+ struct drm_aux_hpd_bridge_data {
+ 	struct drm_bridge bridge;
+ 	struct device *dev;
++	enum drm_connector_status last_status;
+ };
+ 
+ static void drm_aux_hpd_bridge_release(struct device *dev)
+@@ -154,6 +155,7 @@ void drm_aux_hpd_bridge_notify(struct device *dev, enum drm_connector_status sta
+ 	if (!data)
+ 		return;
+ 
++	data->last_status = status;
+ 	drm_bridge_hpd_notify(&data->bridge, status);
+ }
+ EXPORT_SYMBOL_GPL(drm_aux_hpd_bridge_notify);
+@@ -165,11 +167,21 @@ static int drm_aux_hpd_bridge_attach(struct drm_bridge *bridge,
+ 	return flags & DRM_BRIDGE_ATTACH_NO_CONNECTOR ? 0 : -EINVAL;
+ }
+ 
++static void drm_aux_hpd_bridge_hpd_enable(struct drm_bridge *bridge)
++{
++	struct drm_aux_hpd_bridge_data *data =
++		container_of(bridge, struct drm_aux_hpd_bridge_data, bridge);
++
++	if (data->last_status == connector_status_connected)
++		drm_bridge_hpd_notify(bridge, data->last_status);
++}
++
+ static const struct drm_bridge_funcs drm_aux_hpd_bridge_funcs = {
+ 	.atomic_create_state = drm_atomic_helper_bridge_create_state,
+ 	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+ 	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+ 	.attach	= drm_aux_hpd_bridge_attach,
++	.hpd_enable = drm_aux_hpd_bridge_hpd_enable,
+ };
+ 
+ static int drm_aux_hpd_bridge_probe(struct auxiliary_device *auxdev,
+-- 
+2.56.1

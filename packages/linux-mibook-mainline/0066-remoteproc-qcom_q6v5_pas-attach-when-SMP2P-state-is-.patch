@@ -1,0 +1,42 @@
+From 5af2b48c99c14da4850f0ce895f63739c9144af8 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 12:06:40 +0800
+Subject: [PATCH] remoteproc: qcom_q6v5_pas: attach when SMP2P state is -ENODEV
+ in EL2
+
+When qebspil pre-boots ADSP/CDSP/SLPI at EL1 before switching to EL2, their inbound SMP2P SMEM item may not be visible to qcom_smp2p yet (-ENODEV). Attach unconditionally when qcom,broken-reset is set and SMP2P returns -ENODEV so GLINK/APR/FastRPC subdevs still come up.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/remoteproc/qcom_q6v5_pas.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index 6c3f73f60a4b..11815de7f215 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -592,6 +592,8 @@ static int qcom_pas_attach(struct rproc *rproc)
+ 	pas->q6v5.running = true;
+ 	ret = irq_get_irqchip_state(pas->q6v5.fatal_irq,
+ 				    IRQCHIP_STATE_LINE_LEVEL, &crash_state);
++	if (ret == -ENODEV && device_property_read_bool(pas->dev, "qcom,broken-reset"))
++		return qcom_q6v5_attach(&pas->q6v5);
+ 	if (ret)
+ 		goto disable_running;
+ 
+@@ -1065,6 +1067,12 @@ static int qcom_pas_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 
++	if (broken_reset && rproc->state == RPROC_OFFLINE && ret == -ENODEV) {
++		dev_info(&pdev->dev,
++			 "SMP2P state unavailable in EL2; attaching to pre-booted remoteproc\n");
++		rproc->state = RPROC_DETACHED;
++	}
++
+ 	if (broken_reset && rproc->state == RPROC_OFFLINE) {
+ 		dev_err(&pdev->dev,
+ 			"reset is broken and the remoteproc is not running during boot, cannot start it - giving up\n");
+-- 
+2.56.1
+

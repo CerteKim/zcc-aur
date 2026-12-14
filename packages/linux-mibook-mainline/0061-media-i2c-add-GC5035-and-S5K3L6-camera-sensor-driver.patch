@@ -1,0 +1,4005 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:57:00 +0800
+Subject: [PATCH 61/64] media: i2c: add GC5035 and S5K3L6 camera sensor drivers
+
+Add the GalaxyCore GC5035 (front 5MP) and Samsung S5K3L6 (rear 13MP
+with GT9769T VCM support) V4L2 camera sensor drivers verified on the
+Xiaomi Book S 12.4.
+
+Adapted from kanco107/googlebookos-xiaomi-book-s-12.4.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -110,6 +110,15 @@
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called gc2145.
+ 
++config VIDEO_GC5035
++	tristate "GalaxyCore GC5035 sensor support"
++	help
++	  This is a V4L2 sensor-level driver for GalaxyCore GC5035
++	  5 Mpixel camera.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called gc5035.
++
+ config VIDEO_HI556
+ 	tristate "Hynix Hi-556 sensor support"
+ 	help
+@@ -794,6 +803,15 @@
+ 	  This is a V4L2 sensor driver for Samsung S5C73M3
+ 	  8 Mpixel camera.
+ 
++config VIDEO_S5K3L6
++	tristate "Samsung S5K3L6 sensor support"
++	help
++	  This is a V4L2 sensor driver for Samsung S5K3L6 13MP raw
++	  camera sensor with GT9769T VCM focus support.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called s5k3l6.
++
+ config VIDEO_S5K3M5
+ 	tristate "Samsung S5K3M5 sensor support"
+ 	select V4L2_CCI_I2C
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -42,6 +42,7 @@
+ obj-$(CONFIG_VIDEO_GC05A2) += gc05a2.o
+ obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
+ obj-$(CONFIG_VIDEO_GC2145) += gc2145.o
++obj-$(CONFIG_VIDEO_GC5035) += gc5035.o
+ obj-$(CONFIG_VIDEO_HI556) += hi556.o
+ obj-$(CONFIG_VIDEO_HI846) += hi846.o
+ obj-$(CONFIG_VIDEO_HI847) += hi847.o
+@@ -129,6 +130,7 @@
+ obj-$(CONFIG_VIDEO_RDACM21) += rdacm21.o
+ obj-$(CONFIG_VIDEO_RJ54N1) += rj54n1cb0c.o
+ obj-$(CONFIG_VIDEO_S5C73M3) += s5c73m3/
++obj-$(CONFIG_VIDEO_S5K3L6) += s5k3l6.o
+ obj-$(CONFIG_VIDEO_S5K3M5) += s5k3m5.o
+ obj-$(CONFIG_VIDEO_S5K5BAF) += s5k5baf.o
+ obj-$(CONFIG_VIDEO_S5K6A3) += s5k6a3.o
+diff --git a/drivers/media/i2c/gc5035.c b/drivers/media/i2c/gc5035.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/i2c/gc5035.c
+@@ -0,0 +1,2302 @@
++// SPDX-License-Identifier: GPL-2.0
++// Copyright (c) 2020 Bitland Inc.
++// Copyright 2020 Google LLC..
++// Copyright (c) 2022 Intel Corporation.
++
++#include <linux/acpi.h>
++#include <linux/clk.h>
++#include <linux/device.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/iopoll.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++#include <linux/version.h>
++#include <media/media-entity.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++/* External clock frequency supported by the driver */
++#define GC5035_MCLK_RATE				24000000UL
++/* Number of lanes supported by this driver */
++#define GC5035_DATA_LANES				2
++/* Bits per sample of sensor output */
++#define GC5035_BITS_PER_SAMPLE				10
++
++#define MIPI_FREQ		438000000LL
++
++/* pixel rate = link frequency * 2 * lanes / BITS_PER_SAMPLE */
++#define GC5035_PIXEL_RATE		(MIPI_FREQ * 2LL * 2LL / 10)
++
++/* System registers (accessible regardless of the page. */
++
++/* Chip ID */
++#define GC5035_REG_CHIP_ID_H				0xf0
++#define GC5035_REG_CHIP_ID_L				0xf1
++#define GC5035_CHIP_ID						0x5035
++#define GC5035_ID(_msb, _lsb)				((_msb) << 8 | (_lsb))
++
++/* Register page selection register */
++#define GC5035_PAGE_REG					0xfe
++
++/* Page 0 registers */
++
++/* Exposure control */
++#define GC5035_REG_EXPOSURE_H				0x03
++#define GC5035_REG_EXPOSURE_L				0x04
++#define GC5035_EXPOSURE_H_MASK				0x3f
++#define GC5035_EXPOSURE_MIN				4
++#define GC5035_EXPOSURE_STEP				1
++
++/* Analog gain control */
++#define GC5035_REG_ANALOG_GAIN				0xb6
++#define GC5035_ANALOG_GAIN_MIN				256
++#define GC5035_ANALOG_GAIN_MAX				(16 * GC5035_ANALOG_GAIN_MIN)
++#define GC5035_ANALOG_GAIN_STEP				1
++#define GC5035_ANALOG_GAIN_DEFAULT			GC5035_ANALOG_GAIN_MIN
++
++/* Digital gain control */
++#define GC5035_REG_DIGI_GAIN_H				0xb1
++#define GC5035_REG_DIGI_GAIN_L				0xb2
++#define GC5035_DGAIN_H_MASK				0x0f
++#define GC5035_DGAIN_L_MASK				0xfc
++#define GC5035_DGAIN_L_SHIFT				2
++#define GC5035_DIGI_GAIN_MIN				0
++#define GC5035_DIGI_GAIN_MAX				1023
++#define GC5035_DIGI_GAIN_STEP				1
++#define GC5035_DIGI_GAIN_DEFAULT			GC5035_DIGI_GAIN_MAX
++
++/* Vblank control */
++#define GC5035_REG_VTS_H				0x41
++#define GC5035_REG_VTS_L				0x42
++#define GC5035_VTS_H_MASK				0x3f
++#define GC5035_VTS_MAX					16383
++#define GC5035_EXPOSURE_MARGIN				16
++
++#define GC5035_REG_CTRL_MODE				0x3e
++#define GC5035_MODE_SW_STANDBY				0x01
++#define GC5035_MODE_STREAMING				0x91
++
++/* Page 1 registers */
++
++/* Test pattern control */
++#define GC5035_REG_TEST_PATTERN				0x8c
++#define GC5035_TEST_PATTERN_ENABLE			0x11
++#define GC5035_TEST_PATTERN_DISABLE			0x10
++
++/* Page 2 registers */
++
++/* OTP access registers */
++#define GC5035_REG_OTP_MODE				0xf3
++#define GC5035_OTP_PRE_READ				0x20
++#define GC5035_OTP_READ_MODE				0x12
++#define GC5035_OTP_READ_DONE				0x00
++#define GC5035_REG_OTP_DATA				0x6c
++#define GC5035_REG_OTP_ACCESS_ADDR_H			0x69
++#define GC5035_REG_OTP_ACCESS_ADDR_L			0x6a
++#define GC5035_OTP_ACCESS_ADDR_H_MASK			0x1f
++#define GC5035_OTP_ADDR_MASK				0x1fff
++#define GC5035_OTP_ADDR_SHIFT				3
++#define GC5035_REG_DD_TOTALNUM_H			0x01
++#define GC5035_REG_DD_TOTALNUM_L			0x02
++#define GC5035_DD_TOTALNUM_H_MASK			0x07
++#define GC5035_REG_DD_LOAD_STATUS			0x06
++#define GC5035_OTP_BIT_LOAD				BIT(0)
++
++/* OTP-related definitions */
++
++#define GC5035_OTP_ID_SIZE				9
++#define GC5035_OTP_ID_DATA_OFFSET			0x0020
++#define GC5035_OTP_DATA_LENGTH				1024
++
++/* OTP DPC parameters */
++#define GC5035_OTP_DPC_FLAG_OFFSET			0x0068
++#define GC5035_OTP_DPC_FLAG_MASK			0x03
++#define GC5035_OTP_FLAG_EMPTY				0x00
++#define GC5035_OTP_FLAG_VALID				0x01
++#define GC5035_OTP_DPC_TOTAL_NUMBER_OFFSET		0x0070
++#define GC5035_OTP_DPC_ERROR_NUMBER_OFFSET		0x0078
++
++/* OTP register parameters */
++#define GC5035_OTP_REG_FLAG_OFFSET			0x0880
++#define GC5035_OTP_REG_DATA_OFFSET			0x0888
++#define GC5035_OTP_REG_ADDR_OFFSET			1
++#define GC5035_OTP_REG_VAL_OFFSET			2
++#define GC5035_OTP_PAGE_FLAG_OFFSET			3
++#define GC5035_OTP_PER_PAGE_SIZE			4
++#define GC5035_OTP_REG_PAGE_MASK			0x07
++#define GC5035_OTP_REG_MAX_GROUP			5
++#define GC5035_OTP_REG_BYTE_PER_GROUP			5
++#define GC5035_OTP_REG_PER_GROUP			2
++#define GC5035_OTP_REG_BYTE_PER_REG			2
++#define GC5035_OTP_REG_DATA_SIZE			25
++#define GC5035_OTP_REG_SIZE				10
++
++#define GC5035_DD_DELAY_US				(10 * 1000)
++#define GC5035_DD_TIMEOUT_US				(100 * 1000)
++
++/* The clock source index in INT3472 CLDB */
++#define INT3472_CLDB_CLKSRC_INDEX 	14
++
++/*
++ * 82c0d13a-78c5-4244-9bb1-eb8b539a8d11
++ * This _DSM GUID calls CLKC and CLKF.
++ */
++static const guid_t __maybe_unused clock_ctrl_guid =
++	GUID_INIT(0x82c0d13a, 0x78c5, 0x4244,
++		  0x9b, 0xb1, 0xeb, 0x8b, 0x53, 0x9a, 0x8d, 0x11);
++
++static const char * const gc5035_supplies[] = {
++	/*
++	 * Requested separately due to power sequencing needs:
++	 * "iovdd",	 * Power supply for I/O circuits *
++	 */
++	"dvdd",		/* Digital core power */
++	"avdd",		/* Analog power */
++};
++
++struct gc5035_regval {
++	u8 addr;
++	u8 val;
++};
++
++struct gc5035_reg {
++	u8 page;
++	struct gc5035_regval regval;
++};
++
++struct gc5035_otp_regs {
++	unsigned int num_regs;
++	struct gc5035_reg regs[GC5035_OTP_REG_SIZE];
++};
++
++struct gc5035_dpc {
++	bool valid;
++	unsigned int total_num;
++};
++
++struct gc5035_mode {
++	u32 width;
++	u32 height;
++	u32 max_fps;
++	u32 hts_def;
++	u32 vts_def;
++	u32 exp_def;
++	const struct gc5035_regval *reg_list;
++	size_t num_regs;
++};
++
++
++struct gc5035_power_ctrl {
++	/* Control Logic ACPI device */
++	struct acpi_device *ctrl_logic;
++	/* GPIO for reset */
++	struct gpio_desc *reset_gpio;
++	/* GPIO for power enable */
++	struct gpio_desc *pwren_gpio;
++	/* GPIO for privacy LED */
++	struct gpio_desc *pled_gpio;
++
++	int status;
++	/* Clock source index */
++	u8 clk_source_index;
++};
++
++struct gc5035 {
++	struct i2c_client *client;
++	struct clk *mclk;
++	unsigned long mclk_rate;
++	//struct gpio_desc *resetb_gpio;
++	///struct gpio_desc *pwdn_gpio;
++	struct regulator *iovdd_supply;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(gc5035_supplies)];
++
++	struct v4l2_subdev subdev;
++	struct media_pad pad;
++	struct v4l2_ctrl_handler ctrl_handler;
++	struct v4l2_ctrl *exposure;
++	struct v4l2_ctrl *hblank;
++	struct v4l2_ctrl *vblank;
++
++	u32 Dgain_ratio;
++	bool otp_read;
++	u8 otp_id[GC5035_OTP_ID_SIZE];
++	struct gc5035_dpc dpc;
++	struct gc5035_otp_regs otp_regs;
++
++	/*
++	 * Serialize control access, get/set format, get selection
++	 * and start streaming.
++	 */
++	struct mutex mutex;
++	struct gc5035_power_ctrl power;
++	bool streaming;
++	const struct gc5035_mode *cur_mode;
++};
++
++static inline struct gc5035 *to_gc5035(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct gc5035, subdev);
++}
++
++static const struct gc5035_regval gc5035_otp_init_regs[] = {
++	{0xfc, 0x01},
++	{0xf4, 0x40},
++	{0xf5, 0xe9},
++	{0xf6, 0x14},
++	{0xf8, 0x49},
++	{0xf9, 0x82},
++	{0xfa, 0x00},
++	{0xfc, 0x81},
++	{0xfe, 0x00},
++	{0x36, 0x01},
++	{0xd3, 0x87},
++	{0x36, 0x00},
++	{0x33, 0x00},
++	{0xf7, 0x01},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xee, 0x30},
++	{0xfa, 0x10},
++	{0xf5, 0xe9},
++	{0xfe, 0x02},
++	{0x67, 0xc0},
++	{0x59, 0x3f},
++	{0x55, 0x84},
++	{0x65, 0x80},
++	{0x66, 0x03},
++	{0xfe, 0x00},
++};
++
++static const struct gc5035_regval gc5035_otp_exit_regs[] = {
++	{0xfe, 0x02},
++	{0x67, 0x00},
++	{0xfe, 0x00},
++	{0xfa, 0x00},
++};
++
++static const struct gc5035_regval gc5035_dd_auto_load_regs[] = {
++	{0xfe, 0x02},
++	{0xbe, 0x00},
++	{0xa9, 0x01},
++	{0x09, 0x33},
++};
++
++static const struct gc5035_regval gc5035_otp_dd_regs[] = {
++	{0x03, 0x00},
++	{0x04, 0x80},
++	{0x95, 0x0a},
++	{0x96, 0x30},
++	{0x97, 0x0a},
++	{0x98, 0x32},
++	{0x99, 0x07},
++	{0x9a, 0xa9},
++	{0xf3, 0x80},
++};
++
++static const struct gc5035_regval gc5035_otp_dd_enable_regs[] = {
++	{0xbe, 0x01},
++	{0x09, 0x00},
++	{0xfe, 0x01},
++	{0x80, 0x02},
++	{0xfe, 0x00},
++};
++
++/*
++ * Xclk 24Mhz
++ * Pclk 87.6Mhz
++ * grabwindow_width 2592
++ * grabwindow_height 1944
++ * max_framerate 30fps
++ * mipi_datarate per lane 876Mbps
++ */
++static const struct gc5035_regval gc5035_global_regs[] = {
++	/*init*/
++	{0xfc, 0x01},
++	{0xf4, 0x40},
++	{0xf5, 0xe9},
++	{0xf6, 0x14},
++	{0xf8, 0x49},
++	{0xf9, 0x82},
++	{0xfa, 0x00},
++	{0xfc, 0x81},
++	{0xfe, 0x00},
++	{0x36, 0x01},
++	{0xd3, 0x87},
++	{0x36, 0x00},
++	{0x33, 0x00},
++	{0xfe, 0x03},
++	{0x01, 0xe7},
++	{0xf7, 0x01},
++	{0xfc, 0x8f},
++	{0xfc, 0x8f},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xee, 0x30},
++	{0x87, 0x18},
++	{0xfe, 0x01},
++	{0x8c, 0x90},
++	{0xfe, 0x00},
++
++	/* Analog & CISCTL */
++	{0xfe, 0x00},
++	{0x05, 0x02},
++	{0x06, 0xda},
++	{0x9d, 0x0c},
++	{0x09, 0x00},
++	{0x0a, 0x04},
++	{0x0b, 0x00},
++	{0x0c, 0x03},
++	{0x0d, 0x07},
++	{0x0e, 0xa8},
++	{0x0f, 0x0a},
++	{0x10, 0x30},
++	{0x11, 0x02},
++	{0x17, 0x83},
++	{0x19, 0x05},
++	{0xfe, 0x02},
++	{0x30, 0x03},
++	{0x31, 0x03},
++	{0xfe, 0x00},
++	{0xd9, 0xc0},
++	{0x1b, 0x20},
++	{0x21, 0x48},
++	{0x28, 0x22},
++	{0x29, 0x58},
++	{0x44, 0x20},
++	{0x4b, 0x10},
++	{0x4e, 0x1a},
++	{0x50, 0x11},
++	{0x52, 0x33},
++	{0x53, 0x44},
++	{0x55, 0x10},
++	{0x5b, 0x11},
++	{0xc5, 0x02},
++	{0x8c, 0x1a},
++	{0xfe, 0x02},
++	{0x33, 0x05},
++	{0x32, 0x38},
++	{0xfe, 0x00},
++	{0x91, 0x80},
++	{0x92, 0x28},
++	{0x93, 0x20},
++	{0x95, 0xa0},
++	{0x96, 0xe0},
++	{0xd5, 0xfc},
++	{0x97, 0x28},
++	{0x16, 0x0c},
++	{0x1a, 0x1a},
++	{0x1f, 0x11},
++	{0x20, 0x10},
++	{0x46, 0x83},
++	{0x4a, 0x04},
++	{0x54, 0x02},
++	{0x62, 0x00},
++	{0x72, 0x8f},
++	{0x73, 0x89},
++	{0x7a, 0x05},
++	{0x7d, 0xcc},
++	{0x90, 0x00},
++	{0xce, 0x18},
++	{0xd0, 0xb2},
++	{0xd2, 0x40},
++	{0xe6, 0xe0},
++	{0xfe, 0x02},
++	{0x12, 0x01},
++	{0x13, 0x01},
++	{0x14, 0x01},
++	{0x15, 0x02},
++	{0x22, 0x7c},
++	{0x91, 0x00},
++	{0x92, 0x00},
++	{0x93, 0x00},
++	{0x94, 0x00},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++
++	/* Gain */
++	{0xfe, 0x00},
++	{0xb0, 0x6e},
++	{0xb1, 0x01},
++	{0xb2, 0x00},
++	{0xb3, 0x00},
++	{0xb4, 0x00},
++	{0xb6, 0x00},
++
++	/* ISP */
++	{0xfe, 0x01},
++	{0x53, 0x00},
++	{0x89, 0x03},
++	{0x60, 0x10},
++
++	/* BLK */
++	{0xfe, 0x01},
++	{0x42, 0x21},
++	{0x49, 0x03},
++	{0x4a, 0xff},
++	{0x4b, 0xc0},
++	{0x55, 0x00},
++
++	/* Anti_blooming */
++	{0xfe, 0x01},
++	{0x41, 0x28},
++	{0x4c, 0x00},
++	{0x4d, 0x00},
++	{0x4e, 0x3c},
++	{0x44, 0x08},
++	{0x48, 0x02},
++
++	/* Crop */
++	{0xfe, 0x01},
++	{0x91, 0x00},
++	{0x92, 0x08},
++	{0x93, 0x00},
++	{0x94, 0x07},
++	{0x95, 0x07},
++	{0x96, 0x98},
++	{0x97, 0x0a},
++	{0x98, 0x20},
++	{0x99, 0x00},
++
++	/* MIPI */
++	{0xfe, 0x03},
++	{0x02, 0x57},
++	{0x03, 0xb7},
++	{0x15, 0x14},
++	{0x18, 0x0f},
++	{0x21, 0x22},
++	{0x22, 0x06},
++	{0x23, 0x48},
++	{0x24, 0x12},
++	{0x25, 0x28},
++	{0x26, 0x08},
++	{0x29, 0x06},
++	{0x2a, 0x58},
++	{0x2b, 0x08},
++	{0xfe, 0x01},
++	{0x8c, 0x10},
++
++	{0xfe, 0x00},
++	{0x3e, 0x01},
++};
++
++/*
++ * Xclk 24Mhz
++ * Pclk 87.6Mhz
++ * grabwindow_width 2592
++ * grabwindow_height 1944
++ * max_framerate 30fps
++ * mipi_datarate per lane 876Mbps
++ */
++static const struct gc5035_regval gc5035_2592x1944_regs[] = {
++	/* System */
++	{0xfe, 0x00},
++	{0x3e, 0x01},
++   	{0xfc, 0x01},
++   	{0xf4, 0x40},
++   	{0xf5, 0xe9},
++   	{0xf6, 0x14},
++   	{0xf8, 0x58},
++   	{0xf9, 0x82},
++   	{0xfa, 0x00},
++   	{0xfc, 0x81},
++	{0xfe, 0x00},
++	{0x36, 0x01},
++	{0xd3, 0x87},
++	{0x36, 0x00},
++	{0x33, 0x00},
++	{0xfe, 0x03},
++	{0x01, 0xe7},
++	{0xf7, 0x01},
++	{0xfc, 0x8f},
++	{0xfc, 0x8f},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xee, 0x30},
++	{0x87, 0x18},
++	{0xfe, 0x01},
++	{0x8c, 0x90},
++	{0xfe, 0x00},
++	/*Analog & CISCTL*/
++	{0x03, 0x03},//0x06
++	{0x04, 0xd8},
++	{0x41, 0x07},//08
++	{0x42, 0xd8},//58
++	{0x05, 0x02},
++	{0x06, 0xda},
++	{0x9d, 0x18},
++	{0x09, 0x00},
++	{0x0a, 0x04},
++	{0x0b, 0x00},
++	{0x0c, 0x03},
++	{0x0d, 0x07},
++	{0x0e, 0xa8},
++	{0x0f, 0x0a},
++	{0x10, 0x30},
++	{0x11, 0x02},
++	{0x17, 0x83},
++	{0x19, 0x05},
++	{0xfe, 0x02},
++	{0x30, 0x03},
++	{0x31, 0x03},
++	{0xfe, 0x00},
++	{0xd9, 0xc0},
++	{0x1b, 0x20},
++	{0x21, 0x40},
++	{0x28, 0x22},
++	{0x29, 0x56},
++	{0x44, 0x20},
++	{0x4b, 0x10},
++	{0x4e, 0x1a},
++	{0x50, 0x11},
++	{0x52, 0x33},
++	{0x53, 0x44},
++	{0x55, 0x10},
++	{0x5b, 0x11},
++	{0xc5, 0x02},
++	{0x8c, 0x1a},
++	{0xfe, 0x02},
++	{0x33, 0x05},
++	{0x32, 0x38},
++	{0xfe, 0x00},
++	{0x91, 0x80},
++	{0x92, 0x28},
++	{0x93, 0x20},
++	{0x95, 0xa0},
++	{0x96, 0xe0},
++	{0xd5, 0xfc},
++	{0x97, 0x28},
++	{0x16, 0x0c},
++	{0x1a, 0x1a},
++	{0x1f, 0x11},
++	{0x20, 0x10},
++	{0x46, 0x83},
++	{0x4a, 0x04},
++	{0x54, 0x02},
++	{0x62, 0x00},
++	{0x72, 0x8f},
++	{0x73, 0x89},
++	{0x7a, 0x05},
++	{0x7d, 0xcc},
++	{0x90, 0x00},
++	{0xce, 0x18},
++	{0xd0, 0xb2},
++	{0xd2, 0x40},
++	{0xe6, 0xe0},
++	{0xfe, 0x02},
++	{0x12, 0x01},
++	{0x13, 0x01},
++	{0x14, 0x01},
++	{0x15, 0x02},
++	{0x22, 0x7c},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++	/*GAIN*/
++	{0xfe, 0x00},
++	{0xb0, 0x6e},
++	{0xb1, 0x01},
++	{0xb2, 0x00},
++	{0xb3, 0x00},
++	{0xb4, 0x00},
++	{0xb6, 0x00},
++	/*ISP*/
++	{0xfe, 0x01},
++	{0x53, 0x00},
++	{0x89, 0x03},
++	{0x60, 0x10},
++	/*BLK*/
++	{0xfe, 0x01},
++	{0x42, 0x21},
++	{0x49, 0x03},
++	{0x4a, 0xff},
++	{0x4b, 0xc0},
++	{0x55, 0x00},
++	/*anti_blooming*/
++	{0xfe, 0x01},
++	{0x41, 0x28},
++	{0x4c, 0x00},
++	{0x4d, 0x00},
++	{0x4e, 0x3c},
++	{0x44, 0x08},
++	{0x48, 0x02},
++	/*CROP*/
++	{0xfe, 0x01},
++	{0x91, 0x00},
++	{0x92, 0x08},
++	{0x93, 0x00},
++	{0x94, 0x07},
++	{0x95, 0x07},
++	{0x96, 0x98},
++	{0x97, 0x0a},
++	{0x98, 0x20},
++	{0x99, 0x00},
++	/*MIPI*/
++	{0xfe, 0x03},
++	{0x02, 0x57},
++	{0x03, 0xb7},
++	{0x15, 0x14},
++	{0x18, 0x0f},
++	{0x21, 0x22},
++	{0x22, 0x06},
++	{0x23, 0x48},
++	{0x24, 0x12},
++	{0x25, 0x28},
++	{0x26, 0x08},
++	{0x29, 0x06},
++	{0x2a, 0x58},
++	{0x2b, 0x08},
++	{0xfe, 0x01},
++	{0x8c, 0x10},
++	{0xfe, 0x00},
++	{0x3e, 0x01},
++};
++
++/*
++ * Xclk 24Mhz
++ * Pclk 87.6Mhz
++ * grabwindow_width 1296
++ * grabwindow_height 972
++ * mipi_datarate per lane 876Mbps
++ */
++static const struct gc5035_regval gc5035_1296x972_regs[] = {
++	/*NULL*/
++	{0xfe, 0x00},
++	{0x3e, 0x01},
++	{0xfc, 0x01},
++	{0xf4, 0x40},
++	{0xf5, 0xe4},
++	{0xf6, 0x14},
++	{0xf8, 0x49},
++	{0xf9, 0x12},
++	{0xfa, 0x01},
++	{0xfc, 0x81},
++	{0xfe, 0x00},
++	{0x36, 0x01},
++	{0xd3, 0x87},
++	{0x36, 0x00},
++	{0x33, 0x20},
++	{0xfe, 0x03},
++	{0x01, 0x87},
++	{0xf7, 0x11},
++	{0xfc, 0x8f},
++	{0xfc, 0x8f},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xee, 0x30},
++	{0x87, 0x18},
++	{0xfe, 0x01},
++	{0x8c, 0x90},
++	{0xfe, 0x00},
++
++	/* Analog & CISCTL */
++	{0xfe, 0x00},
++	{0x05, 0x02},
++	{0x06, 0xda},
++	{0x9d, 0x0c},
++	{0x09, 0x00},
++	{0x0a, 0x04},
++	{0x0b, 0x00},
++	{0x0c, 0x03},
++	{0x0d, 0x07},
++	{0x0e, 0xa8},
++	{0x0f, 0x0a},
++	{0x10, 0x30},
++	{0x21, 0x60},
++	{0x29, 0x30},
++	{0x44, 0x18},
++	{0x4e, 0x20},
++	{0x8c, 0x20},
++	{0x91, 0x15},
++	{0x92, 0x3a},
++	{0x93, 0x20},
++	{0x95, 0x45},
++	{0x96, 0x35},
++	{0xd5, 0xf0},
++	{0x97, 0x20},
++	{0x1f, 0x19},
++	{0xce, 0x18},
++	{0xd0, 0xb3},
++	{0xfe, 0x02},
++	{0x14, 0x02},
++	{0x15, 0x00},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++
++	/* BLK */
++	{0xfe, 0x01},
++	{0x49, 0x00},
++	{0x4a, 0x01},
++	{0x4b, 0xf8},
++
++	/* Anti_blooming */
++	{0xfe, 0x01},
++	{0x4e, 0x06},
++	{0x44, 0x02},
++
++	/* Crop */
++	{0xfe, 0x01},
++	{0x91, 0x00},
++	{0x92, 0x04},
++	{0x93, 0x00},
++	{0x94, 0x03},
++	{0x95, 0x03},
++	{0x96, 0xcc},
++	{0x97, 0x05},
++	{0x98, 0x10},
++	{0x99, 0x00},
++
++	/* MIPI */
++	{0xfe, 0x03},
++	{0x02, 0x58},
++	{0x22, 0x03},
++	{0x26, 0x06},
++	{0x29, 0x03},
++	{0x2b, 0x06},
++	{0xfe, 0x01},
++	{0x8c, 0x10},
++};
++
++/*
++ * Xclk 24Mhz
++ * Pclk 87.6Mhz
++ * linelength 672{0x2a0)
++ * framelength 2232{0x8b8)
++ * grabwindow_width 1280
++ * grabwindow_height 720
++ * max_framerate 30fps
++ * mipi_datarate per lane 876Mbps
++ */
++static const struct gc5035_regval gc5035_1280x720_regs[] = {
++	/* System */
++	{0xfe, 0x00},
++	{0x3e, 0x01},
++	{0xfc, 0x01},
++	{0xf4, 0x40},
++	{0xf5, 0xe4},
++	{0xf6, 0x14},
++	{0xf8, 0x49},
++	{0xf9, 0x12},
++	{0xfa, 0x01},
++	{0xfc, 0x81},
++	{0xfe, 0x00},
++	{0x36, 0x01},
++	{0xd3, 0x87},
++	{0x36, 0x00},
++	{0x33, 0x20},
++	{0xfe, 0x03},
++	{0x01, 0x87},
++	{0xf7, 0x11},
++	{0xfc, 0x8f},
++	{0xfc, 0x8f},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xee, 0x30},
++	{0x87, 0x18},
++	{0xfe, 0x01},
++	{0x8c, 0x90},
++	{0xfe, 0x00},
++
++	/* Analog & CISCTL */
++	{0xfe, 0x00},
++	{0x05, 0x02},
++	{0x06, 0xda},
++	{0x9d, 0x0c},
++	{0x09, 0x00},
++	{0x0a, 0x04},
++	{0x0b, 0x00},
++	{0x0c, 0x03},
++	{0x0d, 0x07},
++	{0x0e, 0xa8},
++	{0x0f, 0x0a},
++	{0x10, 0x30},
++	{0x21, 0x60},
++	{0x29, 0x30},
++	{0x44, 0x18},
++	{0x4e, 0x20},
++	{0x8c, 0x20},
++	{0x91, 0x15},
++	{0x92, 0x3a},
++	{0x93, 0x20},
++	{0x95, 0x45},
++	{0x96, 0x35},
++	{0xd5, 0xf0},
++	{0x97, 0x20},
++	{0x1f, 0x19},
++	{0xce, 0x18},
++	{0xd0, 0xb3},
++	{0xfe, 0x02},
++	{0x14, 0x02},
++	{0x15, 0x00},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfe, 0x00},
++	{0xfc, 0x88},
++	{0xfe, 0x10},
++	{0xfe, 0x00},
++	{0xfc, 0x8e},
++
++	/* BLK */
++	{0xfe, 0x01},
++	{0x49, 0x00},
++	{0x4a, 0x01},
++	{0x4b, 0xf8},
++
++	/* Anti_blooming */
++	{0xfe, 0x01},
++	{0x4e, 0x06},
++	{0x44, 0x02},
++
++	/* Crop */
++	{0xfe, 0x01},
++	{0x91, 0x00},
++	{0x92, 0x0a},
++	{0x93, 0x00},
++	{0x94, 0x0b},
++	{0x95, 0x02},
++	{0x96, 0xd0},
++	{0x97, 0x05},
++	{0x98, 0x00},
++	{0x99, 0x00},
++
++	/* MIPI */
++	{0xfe, 0x03},
++	{0x02, 0x58},
++	{0x22, 0x03},
++	{0x26, 0x06},
++	{0x29, 0x03},
++	{0x2b, 0x06},
++	{0xfe, 0x01},
++	{0x8c, 0x10},
++	{0xfe, 0x00},
++	{0x3e, 0x91},
++};
++
++static const struct gc5035_mode gc5035_modes[] = {
++	{
++		.width = 2592,
++		.height = 1944,
++		.max_fps = 30,
++		.exp_def = 0x258,
++		.hts_def = 2920,
++		.vts_def = 2008,
++		.reg_list = gc5035_2592x1944_regs,
++		.num_regs = ARRAY_SIZE(gc5035_2592x1944_regs),
++	},
++	{
++		.width = 1296,
++		.height = 972,
++		.max_fps = 30,
++		.exp_def = 0x258,
++		.hts_def = 1460,
++		.vts_def = 2008,
++		.reg_list = gc5035_1296x972_regs,
++		.num_regs = ARRAY_SIZE(gc5035_1296x972_regs),
++	},
++	{
++		.width = 1280,
++		.height = 720,
++		.max_fps = 60,
++		.exp_def = 0x258,
++		.hts_def = 1896,
++		.vts_def = 1536,
++		.reg_list = gc5035_1280x720_regs,
++		.num_regs = ARRAY_SIZE(gc5035_1280x720_regs),
++	},
++};
++
++static const char * const gc5035_test_pattern_menu[] = {
++	"Disabled",
++	"Color Bar",
++};
++
++static const s64 gc5035_link_freqs[] = {
++	438000000,
++};
++
++static u64 __maybe_unused gc5035_link_to_pixel_rate(u32 f_index)
++{
++	u64 pixel_rate = gc5035_link_freqs[f_index] * 2 * GC5035_DATA_LANES;
++
++	do_div(pixel_rate, GC5035_BITS_PER_SAMPLE);
++
++	return pixel_rate;
++}
++
++static struct gpio_desc* __maybe_unused gc5035_get_gpio(struct gc5035 *gc5035,
++					  const char* name)
++{
++	struct device *dev = &gc5035->client->dev;
++	struct gpio_desc* gpio;
++	int ret;
++
++	gpio = devm_gpiod_get(dev, name, GPIOD_OUT_HIGH);
++	ret = PTR_ERR_OR_ZERO(gpio);
++	if (ret < 0) {
++		gpio = NULL;
++		dev_warn(dev, "failed to get %s gpio: %d\n", name, ret);
++	}
++
++	return gpio;
++}
++
++static void __maybe_unused gc5035_init_power_ctrl_unused(struct gc5035 *gc5035)
++{
++	struct gc5035_power_ctrl* power = &gc5035->power;
++	acpi_handle handle = ACPI_HANDLE(&gc5035->client->dev);
++	struct acpi_handle_list dep_devices;
++	acpi_status status;
++	int i = 0;
++	struct acpi_buffer buffer = { ACPI_ALLOCATE_BUFFER, NULL };
++	union acpi_object *obj;
++
++	power->ctrl_logic = NULL;
++	if (!acpi_has_method(handle, "_DEP"))
++		return;
++
++	/* Call _DEP method of OV13B */
++	status = acpi_evaluate_reference(handle, "_DEP", NULL, &dep_devices);
++	if (ACPI_FAILURE(status)) {
++		acpi_handle_debug(handle, "Failed to evaluate _DEP.\n");
++		return;
++	}
++
++	/* Find INT3472 in _DEP */
++	for (i = 0; i < dep_devices.count; i++) {
++		struct acpi_device *dep_device = NULL;
++		const char* dep_hid = NULL;
++
++		if (dep_devices.handles[i]) {
++		#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 17, 0)
++			acpi_bus_get_device(dep_devices.handles[i], &dep_device);
++		#else
++			dep_device = acpi_fetch_acpi_dev(dep_devices.handles[i]);
++		#endif
++		}
++		if (dep_device)
++			dep_hid = acpi_device_hid(dep_device);
++		if (dep_hid && strcmp("INT3472", dep_hid) == 0) {
++			power->ctrl_logic = dep_device;
++			break;
++		}
++	}
++
++	/* If we got INT3472 acpi device, read which clock source we'll use */
++	if (power->ctrl_logic == NULL)
++		return;
++	status = acpi_evaluate_object(power->ctrl_logic->handle,
++				      "CLDB", NULL, &buffer);
++	if (ACPI_FAILURE(status)) {
++		dev_warn(&gc5035->client->dev, "Read INT3472 CLDB failed");
++		return;
++	}
++
++	obj = buffer.pointer;
++	if (!obj)
++		dev_warn(&gc5035->client->dev, "INT3472 CLDB return NULL");
++	if (obj->type != ACPI_TYPE_BUFFER) {
++		acpi_handle_err(power->ctrl_logic->handle,
++				"CLDB object is not an ACPI buffer\n");
++		kfree(obj);
++		return;
++	}
++	if (obj->buffer.length < INT3472_CLDB_CLKSRC_INDEX + 1) {
++		acpi_handle_err(power->ctrl_logic->handle,
++				"The CLDB buffer size is wrong\n");
++		kfree(obj);
++		return;
++	}
++
++	/* Get the clock source index */
++	gc5035->power.clk_source_index =
++		obj->buffer.pointer[INT3472_CLDB_CLKSRC_INDEX];
++	kfree(obj);
++
++	/* Get gpios mapped by INT3472 driver */
++	power->reset_gpio = gc5035_get_gpio(gc5035, "reset");
++	power->pwren_gpio = gc5035_get_gpio(gc5035, "pwren");
++	power->pled_gpio = gc5035_get_gpio(gc5035, "pled");
++	power->status = 0;
++}
++
++static void __maybe_unused gc5035_set_power_unused(struct gc5035 *gc5035, int on)
++{
++	struct gc5035_power_ctrl* power = &gc5035->power;
++
++	on = (on ? 1 : 0);
++	if (on == power->status)
++		return;
++
++	/* First, set reset pin as low */
++	if (power->reset_gpio) {
++		gpiod_set_value_cansleep(power->reset_gpio, 0);
++		msleep(5);
++	}
++
++	/* Use _DSM of INT3472 to enable clock */
++	if (power->ctrl_logic) {
++		u8 clock_args[] = { power->clk_source_index, on, 0x01,};
++		union acpi_object clock_ctrl_args = {
++			.buffer = {
++				.type = ACPI_TYPE_BUFFER,
++				.length = 3,
++				.pointer = clock_args,
++			},
++		};
++		acpi_evaluate_dsm(power->ctrl_logic->handle,
++				  &clock_ctrl_guid, 0x00, 0x01,
++				  &clock_ctrl_args);
++	}
++
++	/* Set power pin and privacy LED pin */
++	if (power->pwren_gpio)
++		gpiod_set_value_cansleep(power->pwren_gpio, on);
++	if (power->pled_gpio)
++		gpiod_set_value_cansleep(power->pled_gpio, on);
++
++	/* If we need to power on, set reset pin to high at last */
++	if (on && power->reset_gpio) {
++		gpiod_set_value_cansleep(power->reset_gpio, 1);
++		msleep(5);
++	}
++	power->status = on;
++}
++
++
++static int a51_gc5035_power_on(struct gc5035 *gc5035)
++{
++	int ret;
++
++	if (gc5035->power.pwren_gpio)
++		gpiod_set_value_cansleep(gc5035->power.pwren_gpio, 0);
++	if (gc5035->power.reset_gpio)
++		gpiod_set_value_cansleep(gc5035->power.reset_gpio, 0);
++
++	ret = regulator_enable(gc5035->iovdd_supply);
++	if (ret)
++		return ret;
++	usleep_range(1000, 2000);
++
++	ret = regulator_bulk_enable(ARRAY_SIZE(gc5035_supplies), gc5035->supplies);
++	if (ret) {
++		regulator_disable(gc5035->iovdd_supply);
++		return ret;
++	}
++	usleep_range(2000, 3000);
++
++	ret = clk_prepare_enable(gc5035->mclk);
++	if (ret) {
++		regulator_bulk_disable(ARRAY_SIZE(gc5035_supplies), gc5035->supplies);
++		regulator_disable(gc5035->iovdd_supply);
++		return ret;
++	}
++
++	if (gc5035->power.pwren_gpio)
++		gpiod_set_value_cansleep(gc5035->power.pwren_gpio, 1);
++	usleep_range(1000, 2000);
++	if (gc5035->power.reset_gpio)
++		gpiod_set_value_cansleep(gc5035->power.reset_gpio, 1);
++	msleep(10);
++	return 0;
++}
++
++static void a51_gc5035_power_off(struct gc5035 *gc5035)
++{
++	if (gc5035->power.reset_gpio)
++		gpiod_set_value_cansleep(gc5035->power.reset_gpio, 0);
++	if (gc5035->power.pwren_gpio)
++		gpiod_set_value_cansleep(gc5035->power.pwren_gpio, 0);
++	usleep_range(1000, 2000);
++	clk_disable_unprepare(gc5035->mclk);
++	regulator_bulk_disable(ARRAY_SIZE(gc5035_supplies), gc5035->supplies);
++	regulator_disable(gc5035->iovdd_supply);
++}
++
++static void gc5035_init_power_ctrl(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++
++	gc5035->mclk = devm_clk_get(dev, "xvclk");
++	if (IS_ERR(gc5035->mclk))
++		gc5035->mclk = devm_clk_get(dev, NULL);
++	gc5035->power.reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(gc5035->power.reset_gpio))
++		gc5035->power.reset_gpio = NULL;
++	gc5035->power.pwren_gpio = devm_gpiod_get_optional(dev, "pwdn", GPIOD_OUT_LOW);
++	if (IS_ERR(gc5035->power.pwren_gpio))
++		gc5035->power.pwren_gpio = NULL;
++}
++
++static void gc5035_set_power(struct gc5035 *gc5035, int on)
++{
++	if (on && !gc5035->power.status) {
++		if (!a51_gc5035_power_on(gc5035))
++			gc5035->power.status = 1;
++	} else if (!on && gc5035->power.status) {
++		a51_gc5035_power_off(gc5035);
++		gc5035->power.status = 0;
++	}
++}
++
++static int gc5035_write_reg(struct gc5035 *gc5035, u8 reg, u8 val)
++{
++	return i2c_smbus_write_byte_data(gc5035->client, reg, val);
++}
++
++static int gc5035_write_array(struct gc5035 *gc5035,
++			      const struct gc5035_regval *regs,
++			      size_t num_regs)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < num_regs; i++) {
++		ret = gc5035_write_reg(gc5035, regs[i].addr, regs[i].val);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
++static int gc5035_read_reg(struct gc5035 *gc5035, u8 reg, u8 *val)
++{
++	int ret;
++
++	ret = i2c_smbus_read_byte_data(gc5035->client, reg);
++	if (ret < 0)
++		return ret;
++
++	*val = (unsigned char)ret;
++
++	return 0;
++}
++
++static int gc5035_otp_read_data(struct gc5035 *gc5035, u16 bit_addr, u8 *data,
++				size_t length)
++{
++	size_t i;
++	int ret;
++
++	if (WARN_ON(bit_addr % 8))
++		return -EINVAL;
++
++	if (WARN_ON(bit_addr / 8 + length > GC5035_OTP_DATA_LENGTH))
++		return -EINVAL;
++
++	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 2);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_OTP_ACCESS_ADDR_H,
++			       (bit_addr >> 8) &
++			       GC5035_OTP_ACCESS_ADDR_H_MASK);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_OTP_ACCESS_ADDR_L,
++			       bit_addr & 0xff);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_OTP_MODE,
++			       GC5035_OTP_PRE_READ);
++	if (ret)
++		goto out_read_done;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_OTP_MODE,
++			       GC5035_OTP_READ_MODE);
++	if (ret)
++		goto out_read_done;
++
++	for (i = 0; i < length; i++) {
++		ret = gc5035_read_reg(gc5035, GC5035_REG_OTP_DATA, &data[i]);
++		if (ret)
++			goto out_read_done;
++	}
++
++out_read_done:
++	gc5035_write_reg(gc5035, GC5035_REG_OTP_MODE, GC5035_OTP_READ_DONE);
++
++	return ret;
++}
++
++static int gc5035_read_otp_regs(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++	struct gc5035_otp_regs *otp_regs = &gc5035->otp_regs;
++	u8 regs[GC5035_OTP_REG_DATA_SIZE] = {0};
++	unsigned int i, j;
++	u8 flag;
++	int ret;
++
++	ret = gc5035_otp_read_data(gc5035, GC5035_OTP_REG_FLAG_OFFSET,
++				   &flag, 1);
++	if (ret) {
++		dev_err(dev, "failed to read otp reg flag\n");
++		return ret;
++	}
++
++	dev_dbg(dev, "register update flag = 0x%x\n", flag);
++
++	gc5035->otp_regs.num_regs = 0;
++	if (flag != GC5035_OTP_FLAG_VALID)
++		return 0;
++
++	ret = gc5035_otp_read_data(gc5035, GC5035_OTP_REG_DATA_OFFSET,
++				   regs, sizeof(regs));
++	if (ret) {
++		dev_err(dev, "failed to read otp reg data\n");
++		return ret;
++	}
++
++	for (i = 0; i < GC5035_OTP_REG_MAX_GROUP; i++) {
++		unsigned int base_group = i * GC5035_OTP_REG_BYTE_PER_GROUP;
++
++		for (j = 0; j < GC5035_OTP_REG_PER_GROUP; j++) {
++			struct gc5035_reg *reg;
++
++			if (!(regs[base_group] &
++			      BIT((GC5035_OTP_PER_PAGE_SIZE * j +
++				  GC5035_OTP_PAGE_FLAG_OFFSET))))
++				continue;
++
++			reg = &otp_regs->regs[otp_regs->num_regs++];
++			reg->page = (regs[base_group] >>
++					(GC5035_OTP_PER_PAGE_SIZE * j)) &
++					GC5035_OTP_REG_PAGE_MASK;
++			reg->regval.addr = regs[base_group + j *
++					GC5035_OTP_REG_BYTE_PER_REG +
++					GC5035_OTP_REG_ADDR_OFFSET];
++			reg->regval.val = regs[base_group + j *
++					GC5035_OTP_REG_BYTE_PER_REG +
++					GC5035_OTP_REG_VAL_OFFSET];
++		}
++	}
++
++	return 0;
++}
++
++static int gc5035_read_dpc(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++	struct gc5035_dpc *dpc = &gc5035->dpc;
++	u8 dpc_flag = 0;
++	u8 error_number = 0;
++	u8 total_number = 0;
++	int ret;
++
++	ret = gc5035_otp_read_data(gc5035, GC5035_OTP_DPC_FLAG_OFFSET,
++				   &dpc_flag, 1);
++	if (ret) {
++		dev_err(dev, "failed to read dpc flag\n");
++		return ret;
++	}
++
++	dev_dbg(dev, "dpc flag = 0x%x\n", dpc_flag);
++
++	dpc->valid = false;
++
++	switch (dpc_flag & GC5035_OTP_DPC_FLAG_MASK) {
++	case GC5035_OTP_FLAG_EMPTY:
++		dev_dbg(dev, "dpc info is empty!!\n");
++		break;
++
++	case GC5035_OTP_FLAG_VALID:
++		dev_dbg(dev, "dpc info is valid!\n");
++		ret = gc5035_otp_read_data(gc5035,
++					   GC5035_OTP_DPC_TOTAL_NUMBER_OFFSET,
++					   &total_number, 1);
++		if (ret) {
++			dev_err(dev, "failed to read dpc total number\n");
++			return ret;
++		}
++
++		ret = gc5035_otp_read_data(gc5035,
++					   GC5035_OTP_DPC_ERROR_NUMBER_OFFSET,
++					   &error_number, 1);
++		if (ret) {
++			dev_err(dev, "failed to read dpc error number\n");
++			return ret;
++		}
++
++		dpc->total_num = total_number + error_number;
++		dpc->valid = true;
++		dev_dbg(dev, "total_num = %d\n", dpc->total_num);
++		break;
++
++	default:
++		break;
++	}
++
++	return ret;
++}
++
++static int gc5035_otp_read_sensor_info(struct gc5035 *gc5035)
++{
++	int ret;
++
++	ret = gc5035_read_dpc(gc5035);
++	if (ret)
++		return ret;
++
++	return gc5035_read_otp_regs(gc5035);
++}
++
++static int gc5035_check_dd_load_status(struct gc5035 *gc5035)
++{
++	u8 status;
++	int ret;
++
++	ret = gc5035_read_reg(gc5035, GC5035_REG_DD_LOAD_STATUS, &status);
++	if (ret)
++		return ret;
++
++	if (status & GC5035_OTP_BIT_LOAD)
++		return status;
++	else
++		return 0;
++}
++
++static int gc5035_otp_update_dd(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++	struct gc5035_dpc *dpc = &gc5035->dpc;
++	int val, ret;
++
++	if (!dpc->valid) {
++		dev_dbg(dev, "DPC table invalid, not updating DD.\n");
++		return 0;
++	}
++
++	dev_dbg(dev, "DD auto load start\n");
++
++	ret = gc5035_write_array(gc5035, gc5035_dd_auto_load_regs,
++				 ARRAY_SIZE(gc5035_dd_auto_load_regs));
++	if (ret) {
++		dev_err(dev, "failed to write dd auto load reg\n");
++		return ret;
++	}
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_DD_TOTALNUM_H,
++			       (dpc->total_num >> 8) &
++			       GC5035_DD_TOTALNUM_H_MASK);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_DD_TOTALNUM_L,
++			       dpc->total_num & 0xff);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_array(gc5035, gc5035_otp_dd_regs,
++				 ARRAY_SIZE(gc5035_otp_dd_regs));
++	if (ret)
++		return ret;
++
++	/* Wait for DD to finish loading automatically */
++	ret = readx_poll_timeout(gc5035_check_dd_load_status, gc5035,
++				val, val <= 0, GC5035_DD_DELAY_US,
++				GC5035_DD_TIMEOUT_US);
++	if (ret < 0) {
++		dev_err(dev, "DD load timeout\n");
++		return -EFAULT;
++	}
++	if (val < 0) {
++		dev_err(dev, "DD load failure\n");
++		return val;
++	}
++
++	ret = gc5035_write_array(gc5035, gc5035_otp_dd_enable_regs,
++				 ARRAY_SIZE(gc5035_otp_dd_enable_regs));
++	if (ret)
++		return ret;
++
++	return 0;
++}
++
++static int gc5035_otp_update_regs(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++	struct gc5035_otp_regs *otp_regs = &gc5035->otp_regs;
++	unsigned int i;
++	int ret;
++
++	dev_dbg(dev, "reg count = %d\n", otp_regs->num_regs);
++
++	for (i = 0; i < otp_regs->num_regs; i++) {
++		ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG,
++				       otp_regs->regs[i].page);
++		if (ret)
++			return ret;
++
++		ret = gc5035_write_reg(gc5035,
++				       otp_regs->regs[i].regval.addr,
++				       otp_regs->regs[i].regval.val);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
++static int gc5035_otp_update(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++	int ret;
++
++	ret = gc5035_otp_update_dd(gc5035);
++	if (ret) {
++		dev_err(dev, "failed to update otp dd\n");
++		return ret;
++	}
++
++	ret = gc5035_otp_update_regs(gc5035);
++	if (ret) {
++		dev_err(dev, "failed to update otp regs\n");
++		return ret;
++	}
++
++	return ret;
++}
++
++static int gc5035_set_otp_config(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++	u8 otp_id[GC5035_OTP_ID_SIZE];
++	int ret;
++
++	ret = gc5035_write_array(gc5035, gc5035_otp_init_regs,
++				 ARRAY_SIZE(gc5035_otp_init_regs));
++	if (ret) {
++		dev_err(dev, "failed to write otp init reg\n");
++		return ret;
++	}
++
++	ret = gc5035_otp_read_data(gc5035, GC5035_OTP_ID_DATA_OFFSET,
++				   &otp_id[0], GC5035_OTP_ID_SIZE);
++	if (ret) {
++		dev_err(dev, "failed to read otp id\n");
++		goto out_otp_exit;
++	}
++
++	if (!gc5035->otp_read || memcmp(gc5035->otp_id, otp_id, sizeof(otp_id))) {
++		dev_dbg(dev, "reading OTP configuration\n");
++
++		memset(&gc5035->otp_regs, 0, sizeof(gc5035->otp_regs));
++		memset(&gc5035->dpc, 0, sizeof(gc5035->dpc));
++
++		memcpy(gc5035->otp_id, otp_id, sizeof(gc5035->otp_id));
++
++		ret = gc5035_otp_read_sensor_info(gc5035);
++		if (ret < 0) {
++			dev_err(dev, "failed to read otp info\n");
++			goto out_otp_exit;
++		}
++
++		gc5035->otp_read = true;
++	}
++
++	ret = gc5035_otp_update(gc5035);
++	if (ret < 0)
++		return ret;
++
++out_otp_exit:
++	ret = gc5035_write_array(gc5035, gc5035_otp_exit_regs,
++				 ARRAY_SIZE(gc5035_otp_exit_regs));
++	if (ret) {
++		dev_err(dev, "failed to write otp exit reg\n");
++		return ret;
++	}
++
++	return ret;
++}
++
++static int gc5035_set_fmt(struct v4l2_subdev *sd,
++			  struct v4l2_subdev_state *sd_state,
++			  struct v4l2_subdev_format *fmt)
++{
++	struct gc5035 *gc5035 = to_gc5035(sd);
++	const struct gc5035_mode *mode;
++	s64 h_blank, vblank_def;
++
++	mode = v4l2_find_nearest_size(gc5035_modes,
++				      ARRAY_SIZE(gc5035_modes), width,
++				      height, fmt->format.width,
++				      fmt->format.height);
++
++
++	//fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
++	fmt->format.code = MEDIA_BUS_FMT_SBGGR10_1X10;
++	fmt->format.width = mode->width;
++	fmt->format.height = mode->height;
++	fmt->format.field = V4L2_FIELD_NONE;
++
++	mutex_lock(&gc5035->mutex);
++	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
++		*v4l2_subdev_get_try_format(sd, sd_state, fmt->pad) = fmt->format;
++#else
++		*v4l2_subdev_state_get_format(sd_state, fmt->pad) = fmt->format;
++#endif
++	} else {
++		gc5035->cur_mode = mode;
++		h_blank = mode->hts_def - mode->width;
++		__v4l2_ctrl_modify_range(gc5035->hblank, h_blank,
++					 h_blank, 1, h_blank);
++		vblank_def = round_up(mode->vts_def, 4) - mode->height;
++		__v4l2_ctrl_modify_range(gc5035->vblank, vblank_def,
++					 GC5035_VTS_MAX - mode->height,
++					 1, vblank_def);
++	}
++	mutex_unlock(&gc5035->mutex);
++
++	return 0;
++}
++
++static int gc5035_get_fmt(struct v4l2_subdev *sd,
++			  struct v4l2_subdev_state *sd_state,
++			  struct v4l2_subdev_format *fmt)
++{
++	struct gc5035 *gc5035 = to_gc5035(sd);
++	const struct gc5035_mode *mode = gc5035->cur_mode;
++
++	mutex_lock(&gc5035->mutex);
++	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
++		fmt->format = *v4l2_subdev_get_try_format(sd, sd_state, fmt->pad);
++#else
++		fmt->format = *v4l2_subdev_state_get_format(sd_state, fmt->pad);
++#endif
++	} else {
++		fmt->format.width = mode->width;
++		fmt->format.height = mode->height;
++		//fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
++		fmt->format.code = MEDIA_BUS_FMT_SBGGR10_1X10;
++		fmt->format.field = V4L2_FIELD_NONE;
++	}
++	mutex_unlock(&gc5035->mutex);
++
++	return 0;
++}
++
++static int gc5035_enum_mbus_code(struct v4l2_subdev *sd,
++			         struct v4l2_subdev_state *sd_state,
++				 struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index != 0)
++		return -EINVAL;
++
++	//code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
++	code->code = MEDIA_BUS_FMT_SBGGR10_1X10;
++
++	return 0;
++}
++
++static int gc5035_enum_frame_sizes(struct v4l2_subdev *sd,
++			           struct v4l2_subdev_state *sd_state,
++				   struct v4l2_subdev_frame_size_enum *fse)
++{
++	if (fse->index >= ARRAY_SIZE(gc5035_modes))
++		return -EINVAL;
++
++	//if (fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
++	if (fse->code != MEDIA_BUS_FMT_SBGGR10_1X10)
++		return -EINVAL;
++
++	fse->min_width  = gc5035_modes[fse->index].width;
++	fse->max_width  = gc5035_modes[fse->index].width;
++	fse->max_height = gc5035_modes[fse->index].height;
++	fse->min_height = gc5035_modes[fse->index].height;
++
++	return 0;
++}
++
++static int __gc5035_start_stream(struct gc5035 *gc5035)
++{
++	int ret;
++
++	/* Power-on deferred until regulators & mclk are acquired */
++
++	ret = gc5035_write_array(gc5035, gc5035_global_regs,
++				 ARRAY_SIZE(gc5035_global_regs));
++	if (ret)
++		return ret;
++
++	ret = gc5035_set_otp_config(gc5035);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_array(gc5035, gc5035->cur_mode->reg_list,
++				 gc5035->cur_mode->num_regs);
++	if (ret)
++		return ret;
++
++	/* In case these controls are set before streaming */
++	ret = __v4l2_ctrl_handler_setup(&gc5035->ctrl_handler);
++	if (ret)
++		return ret;
++
++	gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
++	if (ret)
++		return ret;
++
++	return gc5035_write_reg(gc5035, GC5035_REG_CTRL_MODE,
++				GC5035_MODE_STREAMING);
++}
++
++static void __gc5035_stop_stream(struct gc5035 *gc5035)
++{
++	int ret;
++	struct i2c_client *client = gc5035->client;
++
++	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
++	if (ret)
++		dev_err(&client->dev, "failed to stop streaming!");
++
++	if (gc5035_write_reg(gc5035, GC5035_REG_CTRL_MODE,
++				GC5035_MODE_SW_STANDBY))
++		dev_err(&client->dev, "failed to stop streaming");
++}
++
++static int gc5035_s_stream(struct v4l2_subdev *sd, int on)
++{
++	struct gc5035 *gc5035 = to_gc5035(sd);
++	struct i2c_client *client = gc5035->client;
++	int ret = 0;
++
++	mutex_lock(&gc5035->mutex);
++	on = !!on;
++	if (on == gc5035->streaming)
++		goto unlock_and_return;
++
++	if (on) {
++		ret = pm_runtime_get_sync(&client->dev);
++		if (ret < 0) {
++			pm_runtime_put_noidle(&client->dev);
++			goto unlock_and_return;
++		}
++
++		ret = __gc5035_start_stream(gc5035);
++		if (ret) {
++			dev_err(&client->dev, "start stream failed: %d\n", ret);
++			pm_runtime_put(&client->dev);
++			goto unlock_and_return;
++		}
++		gc5035->streaming = true;
++		dev_info(&client->dev, "A51 GC5035 streaming ON (%ux%u)\n",
++			 gc5035->cur_mode->width, gc5035->cur_mode->height);
++	} else {
++		gc5035->streaming = false;
++		__gc5035_stop_stream(gc5035);
++		pm_runtime_put(&client->dev);
++	}
++
++unlock_and_return:
++	mutex_unlock(&gc5035->mutex);
++
++	return ret;
++}
++
++static int gc5035_runtime_resume(struct device *dev)
++{
++	struct i2c_client *client = to_i2c_client(dev);
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct gc5035 *gc5035 = to_gc5035(sd);
++	int ret;
++	gc5035_set_power(gc5035, 1);
++
++	if (gc5035->streaming) {
++		ret = __gc5035_start_stream(gc5035);
++		if (ret)
++			goto error;
++	}
++
++	return 0;
++
++error:
++    __gc5035_stop_stream(gc5035);
++	gc5035->streaming = false;
++
++	return ret;
++}
++
++static int gc5035_runtime_suspend(struct device *dev)
++{
++	struct i2c_client *client = to_i2c_client(dev);
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct gc5035 *gc5035 = to_gc5035(sd);
++
++	if (gc5035->streaming)
++		__gc5035_stop_stream(gc5035);
++	gc5035_set_power(gc5035, 0);
++
++	return 0;
++}
++
++static int gc5035_entity_init_cfg(struct v4l2_subdev *subdev,
++			        struct v4l2_subdev_state *sd_state)
++{
++	struct v4l2_subdev_format fmt = {
++		.which = V4L2_SUBDEV_FORMAT_TRY,
++		.format = {
++			.width = 2592,
++			.height = 1944,
++		}
++	};
++
++	gc5035_set_fmt(subdev, sd_state, &fmt);
++
++	return 0;
++}
++
++static const struct dev_pm_ops gc5035_pm_ops = {
++	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
++				pm_runtime_force_resume)
++	SET_RUNTIME_PM_OPS(gc5035_runtime_suspend,
++			   gc5035_runtime_resume, NULL)
++};
++
++static const struct v4l2_subdev_video_ops gc5035_video_ops = {
++	.s_stream = gc5035_s_stream,
++};
++
++static const struct v4l2_subdev_pad_ops gc5035_pad_ops = {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 8, 0)
++	.init_cfg = gc5035_entity_init_cfg,
++#endif
++	.enum_mbus_code = gc5035_enum_mbus_code,
++	.enum_frame_size = gc5035_enum_frame_sizes,
++	.get_fmt = gc5035_get_fmt,
++	.set_fmt = gc5035_set_fmt,
++};
++
++static const struct v4l2_subdev_ops gc5035_subdev_ops = {
++	.video	= &gc5035_video_ops,
++	.pad	= &gc5035_pad_ops,
++};
++
++static const struct media_entity_operations gc5035_subdev_entity_ops = {
++	.link_validate = v4l2_subdev_link_validate,
++};
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
++static const struct v4l2_subdev_internal_ops gc5035_internal_ops = {
++	.init_state = gc5035_entity_init_cfg,
++};
++#endif
++
++static int gc5035_set_exposure(struct gc5035 *gc5035, u32 val)
++{
++	u32 caltime = 0;
++	int ret = 0;
++
++	caltime = val / 2;
++	caltime = caltime * 2;
++	gc5035->Dgain_ratio = 256 * val / caltime;
++
++	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_EXPOSURE_H,
++			       (val >> 8) & GC5035_EXPOSURE_H_MASK);
++	if (ret)
++		return ret;
++
++	return gc5035_write_reg(gc5035, GC5035_REG_EXPOSURE_L, val & 0xff);
++}
++
++static u32 GC5035_AGC_Param[17][2] = {
++		{  256,  0 },
++		{  302,  1 },
++		{  358,  2 },
++		{  425,  3 },
++		{  502,  8 },
++		{  599,  9 },
++		{  717, 10 },
++		{  845, 11 },
++		{  998, 12 },
++		{ 1203, 13 },
++		{ 1434, 14 },
++		{ 1710, 15 },
++		{ 1997, 16 },
++		{ 2355, 17 },
++		{ 2816, 18 },
++		{ 3318, 19 },
++		{ 3994, 20 },
++};
++
++static int gc5035_set_analogue_gain(struct gc5035 *gc5035, u32 a_gain)
++{
++	int ret = 0, i = 0;
++	u32 temp_gain = 0;
++
++	if (a_gain < 0x100)
++		a_gain = 0x100;
++	else if (a_gain > GC5035_ANALOG_GAIN_MAX)
++		a_gain = GC5035_ANALOG_GAIN_MAX;
++	for (i = 16; i >= 0; i--) {
++		if (a_gain >= GC5035_AGC_Param[i][0])
++			break;
++	}
++
++	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
++	if (ret)
++		return ret;
++	ret |= gc5035_write_reg(gc5035,
++			GC5035_REG_ANALOG_GAIN, GC5035_AGC_Param[i][1]);
++	temp_gain = a_gain;
++	temp_gain = temp_gain * gc5035->Dgain_ratio / GC5035_AGC_Param[i][0];
++
++	ret |= gc5035_write_reg(gc5035,
++			GC5035_REG_DIGI_GAIN_H,
++			(temp_gain >> 8) & 0x0f);
++	ret |= gc5035_write_reg(gc5035,
++			GC5035_REG_DIGI_GAIN_L,
++			temp_gain & 0xfc);
++	return ret;
++}
++
++static int gc5035_set_vblank(struct gc5035 *gc5035, u32 val)
++{
++	int frame_length = 0;
++	int ret;
++
++	frame_length = val + gc5035->cur_mode->height;
++
++	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_VTS_H,
++			       (frame_length >> 8) & GC5035_VTS_H_MASK);
++	if (ret)
++		return ret;
++
++	return gc5035_write_reg(gc5035, GC5035_REG_VTS_L, frame_length & 0xff);
++}
++
++static int gc5035_enable_test_pattern(struct gc5035 *gc5035, u32 pattern)
++{
++	int ret;
++
++	if (pattern)
++		pattern = GC5035_TEST_PATTERN_ENABLE;
++	else
++		pattern = GC5035_TEST_PATTERN_DISABLE;
++
++	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 1);
++	if (ret)
++		return ret;
++
++	ret = gc5035_write_reg(gc5035, GC5035_REG_TEST_PATTERN, pattern);
++	if (ret)
++		return ret;
++
++	return gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
++}
++
++static int gc5035_set_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct gc5035 *gc5035 = container_of(ctrl->handler,
++					     struct gc5035, ctrl_handler);
++	struct i2c_client *client = gc5035->client;
++	s64 max;
++	int ret = 0;
++
++	/* Propagate change of current control to all related controls */
++	switch (ctrl->id) {
++	case V4L2_CID_VBLANK:
++		/* Update max exposure while meeting expected vblanking */
++		max = gc5035->cur_mode->height + ctrl->val
++			- GC5035_EXPOSURE_MARGIN;
++		__v4l2_ctrl_modify_range(gc5035->exposure,
++					 gc5035->exposure->minimum, max,
++					 gc5035->exposure->step,
++					 gc5035->exposure->default_value);
++		break;
++	}
++
++	if (!pm_runtime_get_if_in_use(&client->dev))
++		return 0;
++
++	switch (ctrl->id) {
++	case V4L2_CID_EXPOSURE:
++		ret = gc5035_set_exposure(gc5035, ctrl->val);
++		break;
++	case V4L2_CID_ANALOGUE_GAIN:
++		ret = gc5035_set_analogue_gain(gc5035, ctrl->val);
++		break;
++	case V4L2_CID_DIGITAL_GAIN:
++	case V4L2_CID_HFLIP:
++	case V4L2_CID_VFLIP:
++		break;
++	case V4L2_CID_VBLANK:
++		ret = gc5035_set_vblank(gc5035, ctrl->val);
++		break;
++	case V4L2_CID_TEST_PATTERN:
++		ret = gc5035_enable_test_pattern(gc5035, ctrl->val);
++		break;
++	default:
++		ret = -EINVAL;
++		break;
++	};
++
++	pm_runtime_put(&client->dev);
++
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops gc5035_ctrl_ops = {
++	.s_ctrl = gc5035_set_ctrl,
++};
++
++static int gc5035_initialize_controls(struct gc5035 *gc5035)
++{
++	const struct gc5035_mode *mode;
++	struct v4l2_ctrl_handler *handler;
++	struct v4l2_ctrl *ctrl;
++	u64 exposure_max;
++	u32 h_blank, vblank_def;
++	int ret;
++
++	handler = &gc5035->ctrl_handler;
++	mode = gc5035->cur_mode;
++	ret = v4l2_ctrl_handler_init(handler, 8);
++	if (ret)
++		return ret;
++
++	handler->lock = &gc5035->mutex;
++
++	ctrl = v4l2_ctrl_new_int_menu(handler, NULL, V4L2_CID_LINK_FREQ,
++				      0, 0, gc5035_link_freqs);
++	if (ctrl)
++		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	v4l2_ctrl_new_std(handler, NULL, V4L2_CID_PIXEL_RATE,
++		0, GC5035_PIXEL_RATE, 1, GC5035_PIXEL_RATE);
++
++	h_blank = mode->hts_def - mode->width;
++	gc5035->hblank = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_HBLANK,
++					   h_blank, h_blank, 1, h_blank);
++	if (gc5035->hblank)
++		gc5035->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	vblank_def = round_up(mode->vts_def, 4) - mode->height;
++	gc5035->vblank = v4l2_ctrl_new_std(handler, &gc5035_ctrl_ops,
++					   V4L2_CID_VBLANK, vblank_def,
++					   GC5035_VTS_MAX - mode->height,
++					   4, vblank_def);
++
++	exposure_max = mode->vts_def - GC5035_EXPOSURE_MARGIN;
++	gc5035->exposure = v4l2_ctrl_new_std(handler, &gc5035_ctrl_ops,
++					     V4L2_CID_EXPOSURE,
++					     GC5035_EXPOSURE_MIN, exposure_max,
++					     GC5035_EXPOSURE_STEP,
++					     mode->exp_def);
++
++	v4l2_ctrl_new_std(handler, &gc5035_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
++			  GC5035_ANALOG_GAIN_MIN, GC5035_ANALOG_GAIN_MAX,
++			  GC5035_ANALOG_GAIN_STEP, GC5035_ANALOG_GAIN_DEFAULT);
++
++	v4l2_ctrl_new_std(handler, &gc5035_ctrl_ops, V4L2_CID_DIGITAL_GAIN,
++                          GC5035_DIGI_GAIN_MIN, GC5035_DIGI_GAIN_MAX,
++                          GC5035_DIGI_GAIN_STEP, GC5035_DIGI_GAIN_DEFAULT);
++
++	v4l2_ctrl_new_std_menu_items(handler, &gc5035_ctrl_ops,
++				     V4L2_CID_TEST_PATTERN,
++				     ARRAY_SIZE(gc5035_test_pattern_menu) - 1,
++				     0, 0, gc5035_test_pattern_menu);
++
++	if (handler->error) {
++		ret = handler->error;
++		dev_err(&gc5035->client->dev,
++			"Failed to init controls(%d)\n", ret);
++		goto err_free_handler;
++	}
++
++	gc5035->subdev.ctrl_handler = handler;
++
++	return 0;
++
++err_free_handler:
++	v4l2_ctrl_handler_free(handler);
++
++	return ret;
++}
++
++static int gc5035_check_sensor_id(struct gc5035 *gc5035,
++				  struct i2c_client *client)
++{
++	struct device *dev = &gc5035->client->dev;
++	u16 id;
++	u8 pid = 0;
++	u8 ver = 0;
++	int ret;
++
++	ret = gc5035_read_reg(gc5035, GC5035_REG_CHIP_ID_H, &pid);
++	if (ret)
++		return ret;
++
++	ret = gc5035_read_reg(gc5035, GC5035_REG_CHIP_ID_L, &ver);
++	if (ret)
++		return ret;
++
++	id = GC5035_ID(pid, ver);
++	if (id != GC5035_CHIP_ID) {
++		dev_err(dev, "Unexpected sensor id(%04x)\n", id);
++		return -EINVAL;
++	}
++
++	dev_info(dev, "A51 Front Camera detected: GC%04x\n", id);
++
++	return 0;
++}
++
++static int __maybe_unused gc5035_get_hwcfg(struct gc5035 *gc5035)
++{
++	struct device *dev = &gc5035->client->dev;
++	struct v4l2_fwnode_endpoint bus_cfg = {
++		.bus_type = V4L2_MBUS_CSI2_DPHY
++	};
++	struct fwnode_handle *ep;
++	struct fwnode_handle *fwnode = dev_fwnode(dev);
++	unsigned long link_freq_mask = 0;
++	unsigned int i, j;
++	int ret;
++
++	if (!fwnode)
++		return -ENODEV;
++
++	ep = fwnode_graph_get_next_endpoint(fwnode, NULL);
++	if (!ep)
++		return -ENODEV;
++
++	ret = v4l2_fwnode_endpoint_alloc_parse(ep, &bus_cfg);
++	if (ret)
++		goto out;
++
++	dev_dbg(dev, "num of link freqs: %d", bus_cfg.nr_of_link_frequencies);
++	if (!bus_cfg.nr_of_link_frequencies) {
++		dev_warn(dev, "no link frequencies defined");
++		goto out;
++	}
++
++	for (i = 0; i < ARRAY_SIZE(gc5035_link_freqs); ++i) {
++		for (j = 0; j < bus_cfg.nr_of_link_frequencies; j++) {
++			if (bus_cfg.link_frequencies[j]
++			    == gc5035_link_freqs[i]) {
++				link_freq_mask |= BIT(i);
++				dev_dbg(dev, "Link frequency %lld supported\n",
++					gc5035_link_freqs[i]);
++				break;
++			}
++		}
++	}
++	if (!link_freq_mask) {
++		dev_err(dev, "No supported link frequencies found\n");
++		ret = -EINVAL;
++		goto out;
++	}
++
++out:
++	v4l2_fwnode_endpoint_free(&bus_cfg);
++	fwnode_handle_put(ep);
++	return ret;
++}
++
++static int gc5035_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct gc5035 *gc5035;
++	struct v4l2_subdev *sd;
++	int ret, i;
++	u32 freq = GC5035_MCLK_RATE;
++
++	gc5035 = devm_kzalloc(dev, sizeof(*gc5035), GFP_KERNEL);
++	if (!gc5035)
++		return -ENOMEM;
++
++	gc5035->client = client;
++	gc5035_init_power_ctrl(gc5035);
++	gc5035->cur_mode = &gc5035_modes[0];
++
++	if (IS_ERR(gc5035->mclk))
++		return dev_err_probe(dev, PTR_ERR(gc5035->mclk), "Failed to get xvclk\n");
++	ret = clk_set_rate(gc5035->mclk, freq);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "Failed to set mclk rate\n");
++	gc5035->mclk_rate = clk_get_rate(gc5035->mclk);
++	if (gc5035->mclk_rate != freq)
++		dev_warn(dev, "mclk rate set to %lu instead of requested %u\n",
++			 gc5035->mclk_rate, freq);
++	gc5035->iovdd_supply = devm_regulator_get(dev, "iovdd");
++	if (IS_ERR(gc5035->iovdd_supply))
++		return dev_err_probe(dev, PTR_ERR(gc5035->iovdd_supply),
++				     "Failed to get iovdd regulator\n");
++
++	for (i = 0; i < ARRAY_SIZE(gc5035_supplies); i++)
++		gc5035->supplies[i].supply = gc5035_supplies[i];
++	ret = devm_regulator_bulk_get(&gc5035->client->dev,
++				       ARRAY_SIZE(gc5035_supplies),
++				       gc5035->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "Failed to get regulators\n");
++    
++	mutex_init(&gc5035->mutex);
++	sd = &gc5035->subdev;
++	v4l2_i2c_subdev_init(sd, client, &gc5035_subdev_ops);
++	snprintf(sd->name, sizeof(sd->name), "ov5693 %s", dev_name(&client->dev));
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
++	sd->internal_ops = &gc5035_internal_ops;
++#endif
++	ret = gc5035_initialize_controls(gc5035);
++	if (ret) {
++		dev_err_probe(dev, ret, "Failed to initialize controls\n");
++		goto err_destroy_mutex;
++	}
++	ret = gc5035_runtime_resume(dev);
++	if (ret) {
++		dev_err_probe(dev, ret, "Failed to power on\n");
++		goto err_free_handler;
++	}
++	ret = gc5035_check_sensor_id(gc5035, client);
++	if (ret) {
++		dev_err_probe(dev, ret, "Sensor ID check failed\n");
++		goto err_power_off;
++	}
++
++	sd->flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	sd->entity.ops = &gc5035_subdev_entity_ops;
++	sd->entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	gc5035->pad.flags = MEDIA_PAD_FL_SOURCE;
++	ret = media_entity_pads_init(&sd->entity, 1, &gc5035->pad);
++	if (ret < 0) {
++		dev_err_probe(dev, ret, "Failed to initialize pads\n");
++		goto err_power_off;
++	}
++	ret = v4l2_async_register_subdev_sensor(sd);
++	if (ret) {
++		dev_err_probe(dev, ret, "v4l2 async register subdev failed\n");
++		goto err_clean_entity;
++	}
++
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++	pm_runtime_idle(dev);
++
++	return 0;
++
++err_clean_entity:
++	media_entity_cleanup(&sd->entity);
++err_power_off:
++	gc5035_runtime_suspend(dev);
++err_free_handler:
++	v4l2_ctrl_handler_free(&gc5035->ctrl_handler);
++	gc5035_set_power(gc5035, 0);
++err_destroy_mutex:
++	mutex_destroy(&gc5035->mutex);
++
++	return ret;
++}
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
++static int gc5035_remove(struct i2c_client *client)
++#else
++static void gc5035_remove(struct i2c_client *client)
++#endif
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct gc5035 *gc5035 = to_gc5035(sd);
++
++	v4l2_async_unregister_subdev(sd);
++	media_entity_cleanup(&sd->entity);
++	v4l2_ctrl_handler_free(&gc5035->ctrl_handler);
++	mutex_destroy(&gc5035->mutex);
++	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev))
++		gc5035_runtime_suspend(&client->dev);
++	pm_runtime_set_suspended(&client->dev);
++
++	#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
++	return 0;
++        #endif
++}
++
++#ifdef CONFIG_ACPI
++static const struct acpi_device_id gc5035_acpi_ids[] = {
++	{"GCTI5035"},
++	{}
++};
++
++MODULE_DEVICE_TABLE(acpi, gc5035_acpi_ids);
++#endif
++
++static const struct of_device_id gc5035_of_match[] = {
++	{ .compatible = "galaxycore,gc5035" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, gc5035_of_match);
++
++static struct i2c_driver gc5035_i2c_driver = {
++	.driver = {
++		.name = "ov5693",
++		.pm = &gc5035_pm_ops,
++		.acpi_match_table = ACPI_PTR(gc5035_acpi_ids),
++		.of_match_table = gc5035_of_match,
++	},
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
++	.probe_new	= gc5035_probe,
++#else
++	.probe		= gc5035_probe,
++#endif
++	.remove		= gc5035_remove,
++};
++module_i2c_driver(gc5035_i2c_driver);
++
++MODULE_AUTHOR("Liang Wang <liang1.wang@intel.com>");
++MODULE_AUTHOR("Hao He <hao.he@bitland.com.cn>");
++MODULE_AUTHOR("Xingyu Wu <wuxy@bitland.com.cn>");
++MODULE_AUTHOR("Tomasz Figa <tfiga@chromium.org>");
++MODULE_DESCRIPTION("GalaxyCore gc5035 sensor driver");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/media/i2c/s5k3l6.c b/drivers/media/i2c/s5k3l6.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/media/i2c/s5k3l6.c
+@@ -0,0 +1,1624 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * s5k3l6xx camera driver
++ *
++ * Copyright (C) 2022 Rockchip Electronics Co., Ltd.
++ *
++ * V0.0X01.0X00 first version.
++ * V0.0X01.0X01
++ * 1.add flip and mirror support
++ * 2.fix stream on sequential
++ *
++ */
++
++// #define DEBUG
++#include <linux/clk.h>
++#include <linux/device.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <linux/sysfs.h>
++#include <linux/slab.h>
++#include <linux/version.h>
++#include <linux/compat.h>
++#include <linux/workqueue.h>
++#include <linux/spinlock.h>
++#include <media/media-entity.h>
++#include <media/v4l2-async.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-subdev.h>
++#include <linux/pinctrl/consumer.h>
++
++#define DRIVER_VERSION			KERNEL_VERSION(0, 0x01, 0x01)
++
++#ifndef V4L2_CID_DIGITAL_GAIN
++#define V4L2_CID_DIGITAL_GAIN		V4L2_CID_GAIN
++#endif
++
++#define S5K3L6XX_LINK_FREQ_600MHZ	600000000U
++#define S5K3L6XX_LINK_FREQ_284MHZ	284000000U
++/* pixel rate = link frequency * 2 * lanes / BITS_PER_SAMPLE */
++#define S5K3L6XX_PIXEL_RATE		(S5K3L6XX_LINK_FREQ_600MHZ * 2LL * 4LL / 10LL)
++#define S5K3L6XX_XVCLK_FREQ		24000000
++
++#define CHIP_ID				0x30c6
++#define S5K3L6XX_REG_CHIP_ID		0x0000
++
++#define S5K3L6XX_REG_CTRL_MODE		0x0100
++#define S5K3L6XX_MODE_SW_STANDBY	0x0
++#define S5K3L6XX_MODE_STREAMING		BIT(0)
++#define S5K3L6XX_REG_STREAM_ON		0x3C1E
++
++#define S5K3L6XX_REG_EXPOSURE		0x0202
++#define	S5K3L6XX_EXPOSURE_MIN		1
++#define	S5K3L6XX_EXPOSURE_STEP		1
++#define S5K3L6XX_VTS_MAX		0xfff7
++
++#define S5K3L6XX_REG_ANALOG_GAIN	0x0204
++#define S5K3L6XX_GAIN_MIN		0x20
++#define S5K3L6XX_GAIN_MAX		0x200
++#define S5K3L6XX_GAIN_STEP		1
++#define S5K3L6XX_GAIN_DEFAULT		0x100
++
++#define S5K3L6XX_REG_TEST_PATTERN	0x0601
++#define	S5K3L6XX_TEST_PATTERN_ENABLE	0x80
++#define	S5K3L6XX_TEST_PATTERN_DISABLE	0x0
++
++#define S5K3L6XX_REG_VTS		0x0340
++
++#define REG_NULL			0xFFFF
++
++#define S5K3L6XX_REG_VALUE_08BIT	1
++#define S5K3L6XX_REG_VALUE_16BIT	2
++#define S5K3L6XX_REG_VALUE_24BIT	3
++
++#define S5K3L6XX_LANES			4
++#define S5K3L6XX_BITS_PER_SAMPLE	10
++
++#define S5K3L6XX_CHIP_REVISION_REG	0x0002
++
++#define OF_CAMERA_PINCTRL_STATE_DEFAULT	"rockchip,camera_default"
++#define OF_CAMERA_PINCTRL_STATE_SLEEP	"rockchip,camera_sleep"
++
++#define S5K3L6XX_NAME			"ov13858"
++
++// #define S5K3L6XX_MIRROR
++// #define S5K3L6XX_FLIP
++// #define S5K3L6XX_FLIP_MIRROR
++#ifdef S5K3L6XX_MIRROR
++#define S5K3L6XX_MEDIA_BUS_FMT		MEDIA_BUS_FMT_SRGGB10_1X10
++#elif defined S5K3L6XX_FLIP
++#define S5K3L6XX_MEDIA_BUS_FMT		MEDIA_BUS_FMT_SBGGR10_1X10
++#elif defined S5K3L6XX_FLIP_MIRROR
++#define S5K3L6XX_MEDIA_BUS_FMT		MEDIA_BUS_FMT_SGBRG10_1X10
++#else
++#define S5K3L6XX_MEDIA_BUS_FMT		MEDIA_BUS_FMT_SGRBG10_1X10
++#endif
++
++static const char * const s5k3l6xx_supply_names[] = {
++	"avdd",		/* Analog power */
++	"iovdd",	/* Digital I/O power */
++	"dvdd",		/* Digital core power */
++};
++
++#define S5K3L6XX_NUM_SUPPLIES ARRAY_SIZE(s5k3l6xx_supply_names)
++
++struct regval {
++	u16 addr;
++	u16 val;
++};
++
++struct s5k3l6xx_mode {
++	u32 width;
++	u32 height;
++	struct v4l2_fract max_fps;
++	u32 hts_def;
++	u32 vts_def;
++	u32 exp_def;
++	u32 link_freq_idx;
++	u32 bpp;
++	const struct regval *reg_list;
++};
++
++struct s5k3l6xx {
++	struct i2c_client	*client;
++	struct clk		*xvclk;
++	struct gpio_desc	*power_gpio;
++	struct gpio_desc	*reset_gpio;
++	struct gpio_desc	*pwdn_gpio;
++	struct regulator_bulk_data supplies[S5K3L6XX_NUM_SUPPLIES];
++
++	struct pinctrl		*pinctrl;
++	struct pinctrl_state	*pins_default;
++	struct pinctrl_state	*pins_sleep;
++
++	struct v4l2_subdev	subdev;
++	struct media_pad	pad;
++	struct v4l2_ctrl_handler ctrl_handler;
++	struct v4l2_ctrl	*exposure;
++	struct v4l2_ctrl	*anal_gain;
++	struct v4l2_ctrl	*digi_gain;
++	struct v4l2_ctrl	*hblank;
++	struct v4l2_ctrl	*vblank;
++	struct v4l2_ctrl	*pixel_rate;
++	struct v4l2_ctrl	*link_freq;
++	struct v4l2_ctrl	*test_pattern;
++	struct mutex		mutex;
++	bool			streaming;
++	bool			power_on;
++	const struct s5k3l6xx_mode *cur_mode;
++
++	/* GT9769T VCM + Continuous Autofocus (CDAF) */
++	u16 vcm_addr;
++	bool vcm_ready;
++	u16 af_min_pos;
++	u16 af_max_pos;
++	u16 af_coarse_step;
++	struct work_struct af_work;
++	spinlock_t af_lock;
++	u32 af_pending_sharp;
++	u32 af_pending_luma;
++	bool af_has_sample;
++	int af_state;
++	int af_skip;
++	u16 af_cur_pos;
++	u16 af_best_pos;
++	u32 af_best_sharp;
++	u16 af_fine_end;
++	u32 af_lock_sharp;
++	u32 af_lock_luma;
++	int af_drift_cnt;
++};
++
++static struct s5k3l6xx *g_a51_s5k3l6;
++
++enum {
++	A51_AF_IDLE = 0,
++	A51_AF_COARSE,
++	A51_AF_FINE,
++	A51_AF_SETTLE,
++	A51_AF_LOCKED,
++};
++
++static int gt9769_write_reg(struct i2c_adapter *adap, u16 addr, u8 reg, u8 val)
++{
++	u8 buf[2] = { reg, val };
++	struct i2c_msg msg = {
++		.addr = addr,
++		.flags = 0,
++		.len = 2,
++		.buf = buf,
++	};
++	int ret = i2c_transfer(adap, &msg, 1);
++	return (ret == 1) ? 0 : -EIO;
++}
++
++static int gt9769_write_dac(struct s5k3l6xx *s5k, u16 pos)
++{
++	struct i2c_adapter *adap = s5k->client->adapter;
++	int ret;
++
++	ret = gt9769_write_reg(adap, s5k->vcm_addr, 0x03, (pos >> 8) & 0x03);
++	if (!ret)
++		ret = gt9769_write_reg(adap, s5k->vcm_addr, 0x04, pos & 0xff);
++	if (ret)
++		dev_warn_ratelimited(&s5k->client->dev,
++				     "A51 GT9769T set_pos(%u) failed: %d\n", pos, ret);
++	return ret;
++}
++
++static int gt9769_set_pos(struct s5k3l6xx *s5k, u16 target)
++{
++	int cur, step;
++	int ret = 0;
++
++	if (!s5k->vcm_ready)
++		return 0;
++	if (target < 40)
++		target = 40;
++	if (target > 880)
++		target = 880;
++	/* Smoothly ramp in <=20-DAC sub-steps + Windows AAC3 damping (0x06=0x61, 0x07=0x39) */
++	cur = s5k->af_cur_pos;
++	while (cur != (int)target) {
++		step = (int)target - cur;
++		if (step > 20)
++			cur += 20;
++		else if (step < -20)
++			cur -= 20;
++		else
++			cur = target;
++		ret = gt9769_write_dac(s5k, (u16)cur);
++		if (ret)
++			break;
++		s5k->af_cur_pos = (u16)cur;
++		if (cur != (int)target)
++			usleep_range(2000, 2500);
++	}
++	return ret;
++}
++
++static void gt9769_init(struct s5k3l6xx *s5k)
++{
++	static const u16 addrs[] = { 0x0c, 0x0e, 0x18 };
++	struct i2c_adapter *adap = s5k->client->adapter;
++	int i;
++
++	s5k->vcm_ready = false;
++	/* Full optical range: infinity (~40..220) to macro (~450..700), never hitting 0 stop */
++	s5k->af_min_pos = 40;
++	s5k->af_max_pos = 700;
++	s5k->af_coarse_step = 110;
++	s5k->af_cur_pos = 128; /* Windows liteon_s5k3l6.bin initialCode=128 */
++	for (i = 0; i < ARRAY_SIZE(addrs); i++) {
++		/* Exact Windows Xiaomi Book S 12.4 GT9769T init from liteon_s5k3l6.bin */
++		if (!gt9769_write_reg(adap, addrs[i], 0x02, 0x02)) {
++			usleep_range(100, 200);
++			gt9769_write_reg(adap, addrs[i], 0x06, 0x61); /* AAC3 + prescale */
++			usleep_range(100, 200);
++			gt9769_write_reg(adap, addrs[i], 0x07, 0x39); /* Liteon lens Tvib */
++			usleep_range(100, 200);
++			s5k->vcm_addr = addrs[i];
++			s5k->vcm_ready = true;
++			gt9769_write_dac(s5k, s5k->af_cur_pos);
++			dev_info(&s5k->client->dev,
++				 "A51 GT9769T VCM ready at 0x%02x (Windows AAC3 0x61/0x39, range %u..%u)\n",
++				 addrs[i], s5k->af_min_pos, s5k->af_max_pos);
++			return;
++		}
++	}
++	dev_warn(&s5k->client->dev, "A51 GT9769T VCM not detected on CCI0\n");
++}
++
++static void gt9769_power_down(struct s5k3l6xx *s5k)
++{
++	if (!s5k->vcm_ready)
++		return;
++	gt9769_set_pos(s5k, s5k->af_min_pos);
++	usleep_range(6000, 8000);
++	gt9769_write_reg(s5k->client->adapter, s5k->vcm_addr, 0x02, 0x01);
++	s5k->vcm_ready = false;
++}
++
++static void a51_af_start_sweep(struct s5k3l6xx *s5k)
++{
++	s5k->af_state = A51_AF_COARSE;
++	s5k->af_skip = 2;
++	s5k->af_best_sharp = 0;
++	s5k->af_best_pos = s5k->af_min_pos;
++	s5k->af_drift_cnt = 0;
++	gt9769_set_pos(s5k, s5k->af_min_pos);
++	dev_info(&s5k->client->dev, "A51 CDAF sweep start (pos=%u..%u step=%u)\n",
++		 s5k->af_min_pos, s5k->af_max_pos, s5k->af_coarse_step);
++}
++
++static void a51_s5k3l6_af_work(struct work_struct *work)
++{
++	struct s5k3l6xx *s5k = container_of(work, struct s5k3l6xx, af_work);
++	unsigned long flags;
++	u32 sharp = 0, luma = 0;
++	bool valid;
++
++	spin_lock_irqsave(&s5k->af_lock, flags);
++	valid = s5k->af_has_sample;
++	sharp = s5k->af_pending_sharp;
++	luma = s5k->af_pending_luma;
++	s5k->af_has_sample = false;
++	spin_unlock_irqrestore(&s5k->af_lock, flags);
++
++	if (!valid)
++		return;
++
++	mutex_lock(&s5k->mutex);
++	if (!s5k->streaming || !s5k->vcm_ready) {
++		mutex_unlock(&s5k->mutex);
++		return;
++	}
++
++	if (s5k->af_skip > 0) {
++		s5k->af_skip--;
++		mutex_unlock(&s5k->mutex);
++		return;
++	}
++
++	switch (s5k->af_state) {
++	case A51_AF_COARSE:
++		dev_info(&s5k->client->dev, "A51 CDAF coarse pos=%u sharp=%u luma=%u\n",
++			 s5k->af_cur_pos, sharp, luma);
++		if (sharp > s5k->af_best_sharp) {
++			s5k->af_best_sharp = sharp;
++			s5k->af_best_pos = s5k->af_cur_pos;
++		}
++		if (s5k->af_cur_pos < s5k->af_max_pos) {
++			u16 next = min_t(u16, s5k->af_cur_pos + s5k->af_coarse_step, s5k->af_max_pos);
++			gt9769_set_pos(s5k, next);
++			s5k->af_skip = 1; /* wait 1 frame for sensor exposure at new pos */
++		} else {
++			u16 half = s5k->af_coarse_step / 2;
++			u16 start = (s5k->af_best_pos > s5k->af_min_pos + half) ?
++				    (s5k->af_best_pos - half) : s5k->af_min_pos;
++			s5k->af_fine_end = min_t(u16, s5k->af_best_pos + half, s5k->af_max_pos);
++			s5k->af_state = A51_AF_FINE;
++			gt9769_set_pos(s5k, start);
++			s5k->af_skip = 1;
++		}
++		break;
++
++	case A51_AF_FINE:
++		dev_info(&s5k->client->dev, "A51 CDAF fine pos=%u sharp=%u luma=%u\n",
++			 s5k->af_cur_pos, sharp, luma);
++		if (sharp > s5k->af_best_sharp) {
++			s5k->af_best_sharp = sharp;
++			s5k->af_best_pos = s5k->af_cur_pos;
++		}
++		if (s5k->af_cur_pos + 30 <= s5k->af_fine_end) {
++			gt9769_set_pos(s5k, s5k->af_cur_pos + 30);
++			s5k->af_skip = 1;
++		} else {
++			gt9769_set_pos(s5k, s5k->af_best_pos);
++			s5k->af_state = A51_AF_SETTLE;
++			s5k->af_skip = 3; /* let VCM + exposure settle before sampling baseline */
++		}
++		break;
++
++	case A51_AF_SETTLE:
++		s5k->af_state = A51_AF_LOCKED;
++		s5k->af_lock_sharp = sharp ? sharp : 1;
++		s5k->af_lock_luma = luma ? luma : 1;
++		s5k->af_drift_cnt = 0;
++		s5k->af_skip = 30; /* ~2.0s cooldown after locking to prevent hunting */
++		dev_info(&s5k->client->dev, "A51 CDAF locked pos=%u sharp=%u luma=%u\n",
++			 s5k->af_best_pos, sharp, luma);
++		break;
++
++	case A51_AF_LOCKED: {
++		u32 dluma = (luma > s5k->af_lock_luma) ? (luma - s5k->af_lock_luma)
++						       : (s5k->af_lock_luma - luma);
++		/* Sharpness is luma-normalized, so ignore normal AE drift; only re-focus
++		 * when normalized sharpness drops >50% or scene brightness shifts >75%. */
++		bool sharp_drop = (s5k->af_lock_sharp >= 30) &&
++				  (sharp * 100 < s5k->af_lock_sharp * 50);
++		bool scene_jump = (dluma * 100 > s5k->af_lock_luma * 75);
++
++		if (sharp_drop || scene_jump) {
++			s5k->af_drift_cnt++;
++			if (s5k->af_drift_cnt >= 12)
++				a51_af_start_sweep(s5k);
++		} else {
++			s5k->af_drift_cnt = 0;
++		}
++		break;
++	}
++	default:
++		break;
++	}
++
++	mutex_unlock(&s5k->mutex);
++}
++
++void a51_s5k3l6_af_feed(u32 sharpness, u32 luma);
++void a51_s5k3l6_af_feed(u32 sharpness, u32 luma)
++{
++	struct s5k3l6xx *s5k = READ_ONCE(g_a51_s5k3l6);
++	unsigned long flags;
++
++	if (!s5k || !s5k->streaming || !s5k->vcm_ready)
++		return;
++	spin_lock_irqsave(&s5k->af_lock, flags);
++	s5k->af_pending_sharp = sharpness;
++	s5k->af_pending_luma = luma;
++	s5k->af_has_sample = true;
++	spin_unlock_irqrestore(&s5k->af_lock, flags);
++	schedule_work(&s5k->af_work);
++}
++EXPORT_SYMBOL_GPL(a51_s5k3l6_af_feed);
++
++#define to_s5k3l6xx(sd) container_of(sd, struct s5k3l6xx, subdev)
++
++static const struct regval s5k3l6xx_4208x3120_30fps_regs[] = {
++#ifdef S5K3L6XX_MIRROR
++	{0x0100, 0x0001},
++#elif defined S5K3L6XX_FLIP
++	{0x0100, 0x0002},
++#elif defined S5K3L6XX_FLIP_MIRROR
++	{0x0100, 0x0003},
++#else
++	{0x0100, 0x0000},
++#endif
++	{0x0000, 0x0060},
++	{0x0000, 0x30C6},
++	{0x0A02, 0x3400},
++	{0x3084, 0x1314},
++	{0x3266, 0x0001},
++	{0x3242, 0x2020},
++	{0x306A, 0x2F4C},
++	{0x306C, 0xCA01},
++	{0x307A, 0x0D20},
++	{0x309E, 0x002D},
++	{0x3072, 0x0013},
++	{0x3074, 0x0977},
++	{0x3076, 0x9411},
++	{0x3024, 0x0016},
++	{0x3070, 0x3D00},
++	{0x3002, 0x0E00},
++	{0x3006, 0x1000},
++	{0x300A, 0x0C00},
++	{0x3010, 0x0400},
++	{0x3018, 0xC500},
++	{0x303A, 0x0204},
++	{0x3452, 0x0001},
++	{0x3454, 0x0001},
++	{0x3456, 0x0001},
++	{0x3458, 0x0001},
++	{0x345a, 0x0002},
++	{0x345C, 0x0014},
++	{0x345E, 0x0002},
++	{0x3460, 0x0014},
++	{0x3464, 0x0006},
++	{0x3466, 0x0012},
++	{0x3468, 0x0012},
++	{0x346A, 0x0012},
++	{0x346C, 0x0012},
++	{0x346E, 0x0012},
++	{0x3470, 0x0012},
++	{0x3472, 0x0008},
++	{0x3474, 0x0004},
++	{0x3476, 0x0044},
++	{0x3478, 0x0004},
++	{0x347A, 0x0044},
++	{0x347E, 0x0006},
++	{0x3480, 0x0010},
++	{0x3482, 0x0010},
++	{0x3484, 0x0010},
++	{0x3486, 0x0010},
++	{0x3488, 0x0010},
++	{0x348A, 0x0010},
++	{0x348E, 0x000C},
++	{0x3490, 0x004C},
++	{0x3492, 0x000C},
++	{0x3494, 0x004C},
++	{0x3496, 0x0020},
++	{0x3498, 0x0006},
++	{0x349A, 0x0008},
++	{0x349C, 0x0008},
++	{0x349E, 0x0008},
++	{0x34A0, 0x0008},
++	{0x34A2, 0x0008},
++	{0x34A4, 0x0008},
++	{0x34A8, 0x001A},
++	{0x34AA, 0x002A},
++	{0x34AC, 0x001A},
++	{0x34AE, 0x002A},
++	{0x34B0, 0x0080},
++	{0x34B2, 0x0006},
++	{0x32A2, 0x0000},
++	{0x32A4, 0x0000},
++	{0x32A6, 0x0000},
++	{0x32A8, 0x0000},
++	{0x0344, 0x0008},
++	{0x0346, 0x0008},
++	{0x0348, 0x1077},
++	{0x034A, 0x0C37},
++	{0x034C, 0x1070},
++	{0x034E, 0x0C30},
++	{0x0900, 0x0000},
++	{0x0380, 0x0001},
++	{0x0382, 0x0001},
++	{0x0384, 0x0001},
++	{0x0386, 0x0001},
++	{0x0114, 0x0330},
++	{0x0110, 0x0002},
++	{0x0136, 0x1800},
++	{0x0304, 0x0004},
++	{0x0306, 0x0078},
++	{0x3C1E, 0x0000},
++	{0x030C, 0x0004},
++	{0x030E, 0x0064},
++	{0x3C16, 0x0000},
++	{0x0300, 0x0006},
++	{0x0342, 0x1320},
++	{0x0340, 0x0CBC},
++	{0x38C4, 0x0009},
++	{0x38D8, 0x002A},
++	{0x38DA, 0x000A},
++	{0x38DC, 0x000B},
++	{0x38C2, 0x000A},
++	{0x38C0, 0x000F},
++	{0x38D6, 0x000A},
++	{0x38D4, 0x0009},
++	{0x38B0, 0x000F},
++	{0x3932, 0x1000},
++	{0x3934, 0x0180},
++	{0x3938, 0x000C},
++	{0x0820, 0x04B0},
++	{0x380C, 0x0090},
++	{0x3064, 0xEFCF},
++	{0x309C, 0x0640},
++	{0x3090, 0x8800},
++	{0x3238, 0x000C},
++	{0x314A, 0x5F00},
++	{0x32B2, 0x0000},
++	{0x32B4, 0x0000},
++	{0x32B6, 0x0000},
++	{0x32B8, 0x0000},
++	{0x3300, 0x0000},
++	{0x3400, 0x0000},
++	{0x3402, 0x4E42},
++	{0x32B2, 0x0006},
++	{0x32B4, 0x0006},
++	{0x32B6, 0x0006},
++	{0x32B8, 0x0006},
++	{0x3C34, 0x0008},
++	{0x3C36, 0x0000},
++	{0x3C38, 0x0000},
++	{0x393E, 0x4000},
++	{REG_NULL, 0x0000},
++};
++
++static const struct regval s5k3l6xx_2104x1560_30fps_regs[] = {
++#ifdef S5K3L6XX_MIRROR
++	{0x0100, 0x0001},
++#elif defined S5K3L6XX_FLIP
++	{0x0100, 0x0002},
++#elif defined S5K3L6XX_FLIP_MIRROR
++	{0x0100, 0x0003},
++#else
++	{0x0100, 0x0000},
++#endif
++	{0x0000, 0x0050},
++	{0x0000, 0x30C6},
++	{0x0A02, 0x3400},
++	{0x3084, 0x1314},
++	{0x3266, 0x0001},
++	{0x3242, 0x2020},
++	{0x306A, 0x2F4C},
++	{0x306C, 0xCA01},
++	{0x307A, 0x0D20},
++	{0x309E, 0x002D},
++	{0x3072, 0x0013},
++	{0x3074, 0x0977},
++	{0x3076, 0x9411},
++	{0x3024, 0x0016},
++	{0x3070, 0x3D00},
++	{0x3002, 0x0E00},
++	{0x3006, 0x1000},
++	{0x300A, 0x0C00},
++	{0x3010, 0x0400},
++	{0x3018, 0xC500},
++	{0x303A, 0x0204},
++	{0x3452, 0x0001},
++	{0x3454, 0x0001},
++	{0x3456, 0x0001},
++	{0x3458, 0x0001},
++	{0x345a, 0x0002},
++	{0x345C, 0x0014},
++	{0x345E, 0x0002},
++	{0x3460, 0x0014},
++	{0x3464, 0x0006},
++	{0x3466, 0x0012},
++	{0x3468, 0x0012},
++	{0x346A, 0x0012},
++	{0x346C, 0x0012},
++	{0x346E, 0x0012},
++	{0x3470, 0x0012},
++	{0x3472, 0x0008},
++	{0x3474, 0x0004},
++	{0x3476, 0x0044},
++	{0x3478, 0x0004},
++	{0x347A, 0x0044},
++	{0x347E, 0x0006},
++	{0x3480, 0x0010},
++	{0x3482, 0x0010},
++	{0x3484, 0x0010},
++	{0x3486, 0x0010},
++	{0x3488, 0x0010},
++	{0x348A, 0x0010},
++	{0x348E, 0x000C},
++	{0x3490, 0x004C},
++	{0x3492, 0x000C},
++	{0x3494, 0x004C},
++	{0x3496, 0x0020},
++	{0x3498, 0x0006},
++	{0x349A, 0x0008},
++	{0x349C, 0x0008},
++	{0x349E, 0x0008},
++	{0x34A0, 0x0008},
++	{0x34A2, 0x0008},
++	{0x34A4, 0x0008},
++	{0x34A8, 0x001A},
++	{0x34AA, 0x002A},
++	{0x34AC, 0x001A},
++	{0x34AE, 0x002A},
++	{0x34B0, 0x0080},
++	{0x34B2, 0x0006},
++	{0x32A2, 0x0000},
++	{0x32A4, 0x0000},
++	{0x32A6, 0x0000},
++	{0x32A8, 0x0000},
++	{0x3066, 0x7E00},
++	{0x3004, 0x0800},
++	//mode setting
++	{0x0344, 0x0008},
++	{0x0346, 0x0008},
++	{0x0348, 0x1077},
++	{0x034A, 0x0C37},
++	{0x034C, 0x0838},
++	{0x034E, 0x0618},
++	{0x0900, 0x0122},
++	{0x0380, 0x0001},
++	{0x0382, 0x0001},
++	{0x0384, 0x0001},
++	{0x0386, 0x0003},
++	{0x0114, 0x0330},
++	{0x0110, 0x0002},
++	{0x0136, 0x1800},
++	{0x0304, 0x0004},
++	{0x0306, 0x0078},
++	{0x3C1E, 0x0000},
++	{0x030C, 0x0003},
++	{0x030E, 0x0047},
++	{0x3C16, 0x0001},
++	{0x0300, 0x0006},
++	{0x0342, 0x1320},
++	{0x0340, 0x0CBC},
++	{0x38C4, 0x0004},
++	{0x38D8, 0x0011},
++	{0x38DA, 0x0005},
++	{0x38DC, 0x0005},
++	{0x38C2, 0x0005},
++	{0x38C0, 0x0004},
++	{0x38D6, 0x0004},
++	{0x38D4, 0x0004},
++	{0x38B0, 0x0007},
++	{0x3932, 0x1000},
++	{0x3934, 0x0180},
++	{0x3938, 0x000C},
++	{0x0820, 0x0238},
++	{0x380C, 0x0049},
++	{0x3064, 0xFFCF},
++	{0x309C, 0x0640},
++	{0x3090, 0x8000},
++	{0x3238, 0x000B},
++	{0x314A, 0x5F02},
++	{0x3300, 0x0000},
++	{0x3400, 0x0000},
++	{0x3402, 0x4E46},
++	{0x32B2, 0x0008},
++	{0x32B4, 0x0008},
++	{0x32B6, 0x0008},
++	{0x32B8, 0x0008},
++	{0x3C34, 0x0048},
++	{0x3C36, 0x3000},
++	{0x3C38, 0x0020},
++	{0x393E, 0x4000},
++	{0x303A, 0x0204},
++	{0x3034, 0x4B01},
++	{0x3036, 0x0029},
++	{0x3032, 0x4800},
++	{0x320E, 0x049E},
++	{REG_NULL, 0x0000},
++};
++
++static const struct s5k3l6xx_mode supported_modes[] = {
++	{
++		.width = 4208,
++		.height = 3120,
++		.max_fps = {
++			.numerator = 10000,
++			.denominator = 300000,
++		},
++		.exp_def = 0x0cb0,
++		.hts_def = 0x1320,
++		.vts_def = 0x0cbc,
++		.bpp = 10,
++		.reg_list = s5k3l6xx_4208x3120_30fps_regs,
++		.link_freq_idx = 0,
++	},
++	{
++		.width = 2104,
++		.height = 1560,
++		.max_fps = {
++			.numerator = 10000,
++			.denominator = 300000,
++		},
++		.exp_def = 0x0cb0,
++		.hts_def = 0x1320,
++		.vts_def = 0x0cbc,
++		.bpp = 10,
++		.reg_list = s5k3l6xx_2104x1560_30fps_regs,
++		.link_freq_idx = 1,
++	},
++};
++
++static const s64 link_freq_items[] = {
++	S5K3L6XX_LINK_FREQ_600MHZ,
++	S5K3L6XX_LINK_FREQ_284MHZ,
++};
++
++static const char * const s5k3l6xx_test_pattern_menu[] = {
++	"Disabled",
++	"Vertical Color Bar Type 1",
++	"Vertical Color Bar Type 2",
++	"Vertical Color Bar Type 3"
++};
++
++/* Write registers up to 4 at a time */
++static int s5k3l6xx_write_reg(struct i2c_client *client, u16 reg,
++			     u32 len, u32 val)
++{
++	u32 buf_i, val_i;
++	u8 buf[6];
++	u8 *val_p;
++	__be32 val_be;
++
++	dev_dbg(&client->dev, "write reg(0x%x val:0x%x)!\n", reg, val);
++
++	if (len > 4)
++		return -EINVAL;
++
++	buf[0] = reg >> 8;
++	buf[1] = reg & 0xff;
++
++	val_be = cpu_to_be32(val);
++	val_p = (u8 *)&val_be;
++	buf_i = 2;
++	val_i = 4 - len;
++
++	while (val_i < 4)
++		buf[buf_i++] = val_p[val_i++];
++
++	if (i2c_master_send(client, buf, len + 2) != len + 2)
++		return -EIO;
++
++	return 0;
++}
++
++static int s5k3l6xx_write_array(struct i2c_client *client,
++			       const struct regval *regs)
++{
++	u32 i;
++	int ret = 0;
++
++	for (i = 0; ret == 0 && regs[i].addr != REG_NULL; i++)
++		ret = s5k3l6xx_write_reg(client, regs[i].addr,
++					S5K3L6XX_REG_VALUE_16BIT,
++					regs[i].val);
++
++	return ret;
++}
++
++/* Read registers up to 4 at a time */
++static int s5k3l6xx_read_reg(struct i2c_client *client, u16 reg,
++			    unsigned int len, u32 *val)
++{
++	struct i2c_msg msgs[2];
++	u8 *data_be_p;
++	__be32 data_be = 0;
++	__be16 reg_addr_be = cpu_to_be16(reg);
++	int ret;
++
++	if (len > 4 || !len)
++		return -EINVAL;
++
++	data_be_p = (u8 *)&data_be;
++	/* Write register address */
++	msgs[0].addr = client->addr;
++	msgs[0].flags = 0;
++	msgs[0].len = 2;
++	msgs[0].buf = (u8 *)&reg_addr_be;
++
++	/* Read data from register */
++	msgs[1].addr = client->addr;
++	msgs[1].flags = I2C_M_RD;
++	msgs[1].len = len;
++	msgs[1].buf = &data_be_p[4 - len];
++
++	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
++	if (ret != ARRAY_SIZE(msgs))
++		return -EIO;
++
++	*val = be32_to_cpu(data_be);
++
++	return 0;
++}
++
++static int s5k3l6xx_get_reso_dist(const struct s5k3l6xx_mode *mode,
++				 struct v4l2_mbus_framefmt *framefmt)
++{
++	return abs(mode->width - framefmt->width) +
++	       abs(mode->height - framefmt->height);
++}
++
++static const struct s5k3l6xx_mode *
++s5k3l6xx_find_best_fit(struct v4l2_subdev_format *fmt)
++{
++	struct v4l2_mbus_framefmt *framefmt = &fmt->format;
++	int dist;
++	int cur_best_fit = 0;
++	int cur_best_fit_dist = -1;
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(supported_modes); i++) {
++		dist = s5k3l6xx_get_reso_dist(&supported_modes[i], framefmt);
++		if (cur_best_fit_dist == -1 || dist < cur_best_fit_dist) {
++			cur_best_fit_dist = dist;
++			cur_best_fit = i;
++		}
++	}
++
++	return &supported_modes[cur_best_fit];
++}
++
++static int s5k3l6xx_set_fmt(struct v4l2_subdev *sd,
++			   struct v4l2_subdev_state *sd_state,
++			  struct v4l2_subdev_format *fmt)
++{
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++	const struct s5k3l6xx_mode *mode;
++	s64 h_blank, vblank_def;
++	u64 pixel_rate = 0;
++	u32 lane_num = S5K3L6XX_LANES;
++
++	mutex_lock(&s5k3l6xx->mutex);
++
++	mode = s5k3l6xx_find_best_fit(fmt);
++	fmt->format.code = S5K3L6XX_MEDIA_BUS_FMT;
++	fmt->format.width = mode->width;
++	fmt->format.height = mode->height;
++	fmt->format.field = V4L2_FIELD_NONE;
++	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
++#ifdef CONFIG_VIDEO_V4L2_SUBDEV_API
++		*v4l2_subdev_state_get_format(sd_state, fmt->pad) = fmt->format;
++#else
++		mutex_unlock(&s5k3l6xx->mutex);
++		return -ENOTTY;
++#endif
++	} else {
++		s5k3l6xx->cur_mode = mode;
++		h_blank = mode->hts_def - mode->width;
++		__v4l2_ctrl_modify_range(s5k3l6xx->hblank, h_blank,
++					 h_blank, 1, h_blank);
++		vblank_def = mode->vts_def - mode->height;
++		__v4l2_ctrl_modify_range(s5k3l6xx->vblank, vblank_def,
++					 S5K3L6XX_VTS_MAX - mode->height,
++					 1, vblank_def);
++		pixel_rate = (u32)link_freq_items[mode->link_freq_idx] / mode->bpp * 2 * lane_num;
++
++		__v4l2_ctrl_s_ctrl_int64(s5k3l6xx->pixel_rate,
++					 pixel_rate);
++		__v4l2_ctrl_s_ctrl(s5k3l6xx->link_freq,
++				   mode->link_freq_idx);
++	}
++
++	mutex_unlock(&s5k3l6xx->mutex);
++
++	return 0;
++}
++
++static int s5k3l6xx_get_fmt(struct v4l2_subdev *sd,
++			   struct v4l2_subdev_state *sd_state,
++			   struct v4l2_subdev_format *fmt)
++{
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++	const struct s5k3l6xx_mode *mode = s5k3l6xx->cur_mode;
++
++	mutex_lock(&s5k3l6xx->mutex);
++	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY) {
++#ifdef CONFIG_VIDEO_V4L2_SUBDEV_API
++		fmt->format = *v4l2_subdev_state_get_format(sd_state, fmt->pad);
++#else
++		mutex_unlock(&s5k3l6xx->mutex);
++		return -ENOTTY;
++#endif
++	} else {
++		fmt->format.width = mode->width;
++		fmt->format.height = mode->height;
++		fmt->format.code = S5K3L6XX_MEDIA_BUS_FMT;
++		fmt->format.field = V4L2_FIELD_NONE;
++	}
++	mutex_unlock(&s5k3l6xx->mutex);
++
++	return 0;
++}
++
++static int s5k3l6xx_enum_mbus_code(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *sd_state,
++				  struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index != 0)
++		return -EINVAL;
++	code->code = S5K3L6XX_MEDIA_BUS_FMT;
++
++	return 0;
++}
++
++static int s5k3l6xx_enum_frame_sizes(struct v4l2_subdev *sd,
++				    struct v4l2_subdev_state *sd_state,
++				   struct v4l2_subdev_frame_size_enum *fse)
++{
++	if (fse->index >= ARRAY_SIZE(supported_modes))
++		return -EINVAL;
++
++	if (fse->code != S5K3L6XX_MEDIA_BUS_FMT)
++		return -EINVAL;
++
++	fse->min_width  = supported_modes[fse->index].width;
++	fse->max_width  = supported_modes[fse->index].width;
++	fse->max_height = supported_modes[fse->index].height;
++	fse->min_height = supported_modes[fse->index].height;
++
++	return 0;
++}
++
++static int s5k3l6xx_enable_test_pattern(struct s5k3l6xx *s5k3l6xx, u32 pattern)
++{
++	u32 val;
++
++	if (pattern)
++		val = (pattern - 1) | S5K3L6XX_TEST_PATTERN_ENABLE;
++	else
++		val = S5K3L6XX_TEST_PATTERN_DISABLE;
++
++	return s5k3l6xx_write_reg(s5k3l6xx->client,
++				 S5K3L6XX_REG_TEST_PATTERN,
++				 S5K3L6XX_REG_VALUE_08BIT,
++				 val);
++}
++
++
++
++
++
++static int __s5k3l6xx_start_stream(struct s5k3l6xx *s5k3l6xx)
++{
++	int ret;
++
++	ret = s5k3l6xx_write_array(s5k3l6xx->client, s5k3l6xx->cur_mode->reg_list);
++	if (ret)
++		return ret;
++
++	/* In case these controls are set before streaming */
++	mutex_unlock(&s5k3l6xx->mutex);
++	ret = v4l2_ctrl_handler_setup(&s5k3l6xx->ctrl_handler);
++	mutex_lock(&s5k3l6xx->mutex);
++	if (ret)
++		return ret;
++
++	s5k3l6xx_write_reg(s5k3l6xx->client,
++				 S5K3L6XX_REG_STREAM_ON,
++				 S5K3L6XX_REG_VALUE_08BIT,
++				 S5K3L6XX_MODE_STREAMING);
++	s5k3l6xx_write_reg(s5k3l6xx->client,
++				 S5K3L6XX_REG_CTRL_MODE,
++				 S5K3L6XX_REG_VALUE_08BIT,
++				 S5K3L6XX_MODE_STREAMING);
++	s5k3l6xx_write_reg(s5k3l6xx->client,
++				 S5K3L6XX_REG_STREAM_ON,
++				 S5K3L6XX_REG_VALUE_08BIT,
++				 S5K3L6XX_MODE_SW_STANDBY);
++	return 0;
++}
++
++static int __s5k3l6xx_stop_stream(struct s5k3l6xx *s5k3l6xx)
++{
++	return s5k3l6xx_write_reg(s5k3l6xx->client,
++				 S5K3L6XX_REG_CTRL_MODE,
++				 S5K3L6XX_REG_VALUE_08BIT,
++				 S5K3L6XX_MODE_SW_STANDBY);
++}
++
++static int s5k3l6xx_s_stream(struct v4l2_subdev *sd, int on)
++{
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++	struct i2c_client *client = s5k3l6xx->client;
++	int ret = 0;
++
++	dev_info(&client->dev, "%s: on: %d, %dx%d@%d\n", __func__, on,
++				s5k3l6xx->cur_mode->width,
++				s5k3l6xx->cur_mode->height,
++		DIV_ROUND_CLOSEST(s5k3l6xx->cur_mode->max_fps.denominator,
++				  s5k3l6xx->cur_mode->max_fps.numerator));
++
++	mutex_lock(&s5k3l6xx->mutex);
++	on = !!on;
++	if (on == s5k3l6xx->streaming)
++		goto unlock_and_return;
++
++	if (on) {
++		ret = pm_runtime_get_sync(&client->dev);
++		if (ret < 0) {
++			pm_runtime_put_noidle(&client->dev);
++			goto unlock_and_return;
++		}
++
++		ret = __s5k3l6xx_start_stream(s5k3l6xx);
++		if (ret) {
++			v4l2_err(sd, "start stream failed while write regs\n");
++			pm_runtime_put(&client->dev);
++			goto unlock_and_return;
++		}
++		gt9769_init(s5k3l6xx);
++		if (s5k3l6xx->vcm_ready)
++			a51_af_start_sweep(s5k3l6xx);
++	} else {
++		s5k3l6xx->streaming = false;
++		s5k3l6xx->af_state = A51_AF_IDLE;
++		mutex_unlock(&s5k3l6xx->mutex);
++		cancel_work_sync(&s5k3l6xx->af_work);
++		mutex_lock(&s5k3l6xx->mutex);
++		gt9769_power_down(s5k3l6xx);
++		__s5k3l6xx_stop_stream(s5k3l6xx);
++		pm_runtime_put(&client->dev);
++	}
++
++	s5k3l6xx->streaming = on;
++
++unlock_and_return:
++	mutex_unlock(&s5k3l6xx->mutex);
++
++	return ret;
++}
++
++static int s5k3l6xx_s_power(struct v4l2_subdev *sd, int on)
++{
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++	struct i2c_client *client = s5k3l6xx->client;
++	int ret = 0;
++
++	mutex_lock(&s5k3l6xx->mutex);
++
++	/* If the power state is not modified - no work to do. */
++	if (s5k3l6xx->power_on == !!on)
++		goto unlock_and_return;
++
++	if (on) {
++		ret = pm_runtime_get_sync(&client->dev);
++		if (ret < 0) {
++			pm_runtime_put_noidle(&client->dev);
++			goto unlock_and_return;
++		}
++
++		s5k3l6xx->power_on = true;
++	} else {
++		pm_runtime_put(&client->dev);
++		s5k3l6xx->power_on = false;
++	}
++
++unlock_and_return:
++	mutex_unlock(&s5k3l6xx->mutex);
++
++	return ret;
++}
++
++/* Calculate the delay in us by clock rate and clock cycles */
++static inline u32 s5k3l6xx_cal_delay(u32 cycles)
++{
++	return DIV_ROUND_UP(cycles, S5K3L6XX_XVCLK_FREQ / 1000 / 1000);
++}
++
++static int __s5k3l6xx_power_on(struct s5k3l6xx *s5k3l6xx)
++{
++	int ret;
++	struct device *dev = &s5k3l6xx->client->dev;
++
++	if (!IS_ERR_OR_NULL(s5k3l6xx->reset_gpio))
++		gpiod_set_value_cansleep(s5k3l6xx->reset_gpio, 0);
++
++	if (!IS_ERR_OR_NULL(s5k3l6xx->power_gpio))
++		gpiod_set_value_cansleep(s5k3l6xx->power_gpio, 1);
++
++	usleep_range(2000, 3000);
++
++	ret = regulator_bulk_enable(S5K3L6XX_NUM_SUPPLIES, s5k3l6xx->supplies);
++	if (ret < 0) {
++		dev_err(dev, "Failed to enable regulators\n");
++		return ret;
++	}
++	usleep_range(2000, 3000);
++
++	ret = clk_set_rate(s5k3l6xx->xvclk, S5K3L6XX_XVCLK_FREQ);
++	if (ret < 0)
++		dev_warn(dev, "Failed to set xvclk rate (24MHz)\n");
++	if (clk_get_rate(s5k3l6xx->xvclk) != S5K3L6XX_XVCLK_FREQ)
++		dev_warn(dev, "xvclk mismatched, modes are based on 24MHz\n");
++	ret = clk_prepare_enable(s5k3l6xx->xvclk);
++	if (ret < 0) {
++		dev_err(dev, "Failed to enable xvclk\n");
++		regulator_bulk_disable(S5K3L6XX_NUM_SUPPLIES, s5k3l6xx->supplies);
++		return ret;
++	}
++	usleep_range(2000, 3000);
++
++	if (!IS_ERR_OR_NULL(s5k3l6xx->reset_gpio))
++		gpiod_set_value_cansleep(s5k3l6xx->reset_gpio, 1);
++
++	if (!IS_ERR_OR_NULL(s5k3l6xx->pwdn_gpio))
++		gpiod_set_value_cansleep(s5k3l6xx->pwdn_gpio, 1);
++
++	/* Book S DSDT specifies 10ms delay after releasing RESET before I2C */
++	msleep(15);
++
++	return 0;
++}
++
++static void __s5k3l6xx_power_off(struct s5k3l6xx *s5k3l6xx)
++{
++	int ret;
++	struct device *dev = &s5k3l6xx->client->dev;
++
++	if (!IS_ERR_OR_NULL(s5k3l6xx->pwdn_gpio))
++		gpiod_set_value_cansleep(s5k3l6xx->pwdn_gpio, 0);
++	clk_disable_unprepare(s5k3l6xx->xvclk);
++	if (!IS_ERR_OR_NULL(s5k3l6xx->reset_gpio))
++		gpiod_set_value_cansleep(s5k3l6xx->reset_gpio, 0);
++
++	if (!IS_ERR_OR_NULL(s5k3l6xx->pins_sleep)) {
++		ret = pinctrl_select_state(s5k3l6xx->pinctrl,
++					   s5k3l6xx->pins_sleep);
++		if (ret < 0)
++			dev_dbg(dev, "could not set pins\n");
++	}
++	if (!IS_ERR_OR_NULL(s5k3l6xx->power_gpio))
++		gpiod_set_value_cansleep(s5k3l6xx->power_gpio, 0);
++
++	regulator_bulk_disable(S5K3L6XX_NUM_SUPPLIES, s5k3l6xx->supplies);
++}
++
++static int __maybe_unused s5k3l6xx_runtime_resume(struct device *dev)
++{
++	struct i2c_client *client = to_i2c_client(dev);
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++
++	return __s5k3l6xx_power_on(s5k3l6xx);
++}
++
++static int __maybe_unused s5k3l6xx_runtime_suspend(struct device *dev)
++{
++	struct i2c_client *client = to_i2c_client(dev);
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++
++	__s5k3l6xx_power_off(s5k3l6xx);
++
++	return 0;
++}
++
++#ifdef CONFIG_VIDEO_V4L2_SUBDEV_API
++static int s5k3l6xx_init_state(struct v4l2_subdev *sd, struct v4l2_subdev_state *state)
++{
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++	struct v4l2_mbus_framefmt *try_fmt =
++				v4l2_subdev_state_get_format(state, 0);
++	const struct s5k3l6xx_mode *def_mode = &supported_modes[0];
++
++	mutex_lock(&s5k3l6xx->mutex);
++	/* Initialize try_fmt */
++	try_fmt->width = def_mode->width;
++	try_fmt->height = def_mode->height;
++	try_fmt->code = S5K3L6XX_MEDIA_BUS_FMT;
++	try_fmt->field = V4L2_FIELD_NONE;
++
++	mutex_unlock(&s5k3l6xx->mutex);
++	/* No crop or compose */
++
++	return 0;
++}
++#endif
++
++
++static int s5k3l6xx_g_mbus_config(struct v4l2_subdev *sd, unsigned int pad,
++				struct v4l2_mbus_config *config)
++{
++	config->type = V4L2_MBUS_CSI2_DPHY;
++	config->bus.mipi_csi2.num_data_lanes = S5K3L6XX_LANES;
++
++	return 0;
++}
++
++#define CROP_START(SRC, DST) (((SRC) - (DST)) / 2 / 4 * 4)
++#define DST_WIDTH_2096 2096
++#define DST_HEIGHT_1560 1560
++
++static int s5k3l6xx_get_selection(struct v4l2_subdev *sd,
++				struct v4l2_subdev_state *sd_state,
++				struct v4l2_subdev_selection *sel)
++{
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++
++	if (sel->target == V4L2_SEL_TGT_CROP_BOUNDS) {
++		if (s5k3l6xx->cur_mode->width == 2104) {
++			sel->r.left = CROP_START(s5k3l6xx->cur_mode->width, DST_WIDTH_2096);
++			sel->r.width = DST_WIDTH_2096;
++			sel->r.top = CROP_START(s5k3l6xx->cur_mode->height, DST_HEIGHT_1560);
++			sel->r.height = DST_HEIGHT_1560;
++		} else {
++			sel->r.left = CROP_START(s5k3l6xx->cur_mode->width,
++							s5k3l6xx->cur_mode->width);
++			sel->r.width = s5k3l6xx->cur_mode->width;
++			sel->r.top = CROP_START(s5k3l6xx->cur_mode->height,
++							s5k3l6xx->cur_mode->height);
++			sel->r.height = s5k3l6xx->cur_mode->height;
++		}
++		return 0;
++	}
++
++	return -EINVAL;
++}
++
++static const struct dev_pm_ops s5k3l6xx_pm_ops = {
++	SET_RUNTIME_PM_OPS(s5k3l6xx_runtime_suspend,
++			   s5k3l6xx_runtime_resume, NULL)
++};
++
++#ifdef CONFIG_VIDEO_V4L2_SUBDEV_API
++static const struct v4l2_subdev_internal_ops s5k3l6xx_internal_ops = {
++	.init_state = s5k3l6xx_init_state,
++};
++#endif
++
++static const struct v4l2_subdev_core_ops s5k3l6xx_core_ops = {
++	.s_power = s5k3l6xx_s_power,
++};
++
++static const struct v4l2_subdev_video_ops s5k3l6xx_video_ops = {
++	.s_stream = s5k3l6xx_s_stream,
++};
++
++static const struct v4l2_subdev_pad_ops s5k3l6xx_pad_ops = {
++	.enum_mbus_code = s5k3l6xx_enum_mbus_code,
++	.enum_frame_size = s5k3l6xx_enum_frame_sizes,
++	.get_fmt = s5k3l6xx_get_fmt,
++	.set_fmt = s5k3l6xx_set_fmt,
++	.get_selection = s5k3l6xx_get_selection,
++	.get_mbus_config = s5k3l6xx_g_mbus_config,
++};
++
++static const struct v4l2_subdev_ops s5k3l6xx_subdev_ops = {
++	.core	= &s5k3l6xx_core_ops,
++	.video	= &s5k3l6xx_video_ops,
++	.pad	= &s5k3l6xx_pad_ops,
++};
++
++static int s5k3l6xx_set_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct s5k3l6xx *s5k3l6xx = container_of(ctrl->handler,
++					     struct s5k3l6xx, ctrl_handler);
++	struct i2c_client *client = s5k3l6xx->client;
++	s64 max;
++	int ret = 0;
++
++	/* Propagate change of current control to all related controls */
++	switch (ctrl->id) {
++	case V4L2_CID_VBLANK:
++		/* Update max exposure while meeting expected vblanking */
++		max = s5k3l6xx->cur_mode->height + ctrl->val - 4;
++		__v4l2_ctrl_modify_range(s5k3l6xx->exposure,
++					 s5k3l6xx->exposure->minimum, max,
++					 s5k3l6xx->exposure->step,
++					 s5k3l6xx->exposure->default_value);
++		break;
++	}
++
++	if (!pm_runtime_get_if_in_use(&client->dev))
++		return 0;
++
++	switch (ctrl->id) {
++	case V4L2_CID_EXPOSURE:
++		/* 4 least significant bits of expsoure are fractional part */
++		ret = s5k3l6xx_write_reg(s5k3l6xx->client,
++					S5K3L6XX_REG_EXPOSURE,
++					S5K3L6XX_REG_VALUE_16BIT,
++					ctrl->val);
++		break;
++	case V4L2_CID_ANALOGUE_GAIN:
++		ret = s5k3l6xx_write_reg(s5k3l6xx->client,
++					S5K3L6XX_REG_ANALOG_GAIN,
++					S5K3L6XX_REG_VALUE_16BIT,
++					ctrl->val);
++		break;
++	case V4L2_CID_VBLANK:
++		ret = s5k3l6xx_write_reg(s5k3l6xx->client,
++					S5K3L6XX_REG_VTS,
++					S5K3L6XX_REG_VALUE_16BIT,
++					ctrl->val + s5k3l6xx->cur_mode->height);
++		break;
++	case V4L2_CID_TEST_PATTERN:
++		ret = s5k3l6xx_enable_test_pattern(s5k3l6xx, ctrl->val);
++		break;
++	default:
++		dev_warn(&client->dev, "%s Unhandled id:0x%x, val:0x%x\n",
++			 __func__, ctrl->id, ctrl->val);
++		break;
++	}
++
++	pm_runtime_put(&client->dev);
++
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops s5k3l6xx_ctrl_ops = {
++	.s_ctrl = s5k3l6xx_set_ctrl,
++};
++
++static int s5k3l6xx_initialize_controls(struct s5k3l6xx *s5k3l6xx)
++{
++	const struct s5k3l6xx_mode *mode;
++	struct v4l2_ctrl_handler *handler;
++	s64 exposure_max, vblank_def;
++	u32 h_blank;
++	int ret;
++	u64 dst_pixel_rate = 0;
++	u32 lane_num = S5K3L6XX_LANES;
++
++	handler = &s5k3l6xx->ctrl_handler;
++	mode = s5k3l6xx->cur_mode;
++	ret = v4l2_ctrl_handler_init(handler, 8);
++	if (ret)
++		return ret;
++	handler->lock = &s5k3l6xx->mutex;
++
++	s5k3l6xx->link_freq = v4l2_ctrl_new_int_menu(handler, NULL,
++			V4L2_CID_LINK_FREQ,
++			1, 0, link_freq_items);
++
++	dst_pixel_rate = (u32)link_freq_items[mode->link_freq_idx] / mode->bpp * 2 * lane_num;
++
++	s5k3l6xx->pixel_rate = v4l2_ctrl_new_std(handler, NULL,
++			V4L2_CID_PIXEL_RATE,
++			0, S5K3L6XX_PIXEL_RATE,
++			1, dst_pixel_rate);
++
++	__v4l2_ctrl_s_ctrl(s5k3l6xx->link_freq,
++			   mode->link_freq_idx);
++
++	h_blank = mode->hts_def - mode->width;
++	s5k3l6xx->hblank = v4l2_ctrl_new_std(handler, NULL, V4L2_CID_HBLANK,
++				h_blank, h_blank, 1, h_blank);
++	if (s5k3l6xx->hblank)
++		s5k3l6xx->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	vblank_def = mode->vts_def - mode->height;
++	s5k3l6xx->vblank = v4l2_ctrl_new_std(handler, &s5k3l6xx_ctrl_ops,
++				V4L2_CID_VBLANK, vblank_def,
++				S5K3L6XX_VTS_MAX - mode->height,
++				1, vblank_def);
++
++	exposure_max = mode->vts_def - 4;
++	s5k3l6xx->exposure = v4l2_ctrl_new_std(handler, &s5k3l6xx_ctrl_ops,
++				V4L2_CID_EXPOSURE, S5K3L6XX_EXPOSURE_MIN,
++				exposure_max, S5K3L6XX_EXPOSURE_STEP,
++				mode->exp_def);
++
++	s5k3l6xx->anal_gain = v4l2_ctrl_new_std(handler, &s5k3l6xx_ctrl_ops,
++				V4L2_CID_ANALOGUE_GAIN, S5K3L6XX_GAIN_MIN,
++				S5K3L6XX_GAIN_MAX, S5K3L6XX_GAIN_STEP,
++				S5K3L6XX_GAIN_DEFAULT);
++
++	s5k3l6xx->test_pattern = v4l2_ctrl_new_std_menu_items(handler,
++				&s5k3l6xx_ctrl_ops, V4L2_CID_TEST_PATTERN,
++				ARRAY_SIZE(s5k3l6xx_test_pattern_menu) - 1,
++				0, 0, s5k3l6xx_test_pattern_menu);
++
++	if (handler->error) {
++		ret = handler->error;
++		dev_err(&s5k3l6xx->client->dev,
++			"Failed to init controls(%d)\n", ret);
++		goto err_free_handler;
++	}
++
++	s5k3l6xx->subdev.ctrl_handler = handler;
++
++	return 0;
++
++err_free_handler:
++	v4l2_ctrl_handler_free(handler);
++
++	return ret;
++}
++
++static int s5k3l6xx_check_sensor_id(struct s5k3l6xx *s5k3l6xx,
++				   struct i2c_client *client)
++{
++	struct device *dev = &s5k3l6xx->client->dev;
++	u32 id = 0;
++	int ret;
++
++	for (int attempt = 0; attempt < 3; attempt++) {
++		ret = s5k3l6xx_read_reg(client, S5K3L6XX_REG_CHIP_ID,
++				       S5K3L6XX_REG_VALUE_16BIT, &id);
++		if (!ret && id == CHIP_ID)
++			break;
++		msleep(10);
++	}
++	if (id != CHIP_ID) {
++		dev_err(dev, "Unexpected sensor id(%04x), ret(%d)\n", id, ret);
++		return -ENODEV;
++	}
++
++	ret = s5k3l6xx_read_reg(client, S5K3L6XX_CHIP_REVISION_REG,
++			       S5K3L6XX_REG_VALUE_08BIT, &id);
++	if (ret) {
++		dev_err(dev, "Read chip revision register error\n");
++		return ret;
++	}
++
++	dev_info(dev, "Detected Samsung %04x sensor, REVISION 0x%x\n", CHIP_ID, id);
++
++	return 0;
++}
++
++static int s5k3l6xx_configure_regulators(struct s5k3l6xx *s5k3l6xx)
++{
++	unsigned int i;
++
++	for (i = 0; i < S5K3L6XX_NUM_SUPPLIES; i++)
++		s5k3l6xx->supplies[i].supply = s5k3l6xx_supply_names[i];
++
++	return devm_regulator_bulk_get(&s5k3l6xx->client->dev,
++				       S5K3L6XX_NUM_SUPPLIES,
++				       s5k3l6xx->supplies);
++}
++
++static int s5k3l6xx_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct s5k3l6xx *s5k3l6xx;
++	struct v4l2_subdev *sd;
++	int ret;
++
++	dev_info(dev, "A51 Rear S5K3L6 driver version: %02x.%02x.%02x",
++		DRIVER_VERSION >> 16,
++		(DRIVER_VERSION & 0xff00) >> 8,
++		DRIVER_VERSION & 0x00ff);
++
++	s5k3l6xx = devm_kzalloc(dev, sizeof(*s5k3l6xx), GFP_KERNEL);
++	if (!s5k3l6xx)
++		return -ENOMEM;
++
++	s5k3l6xx->client = client;
++	s5k3l6xx->cur_mode = &supported_modes[0];
++
++	s5k3l6xx->xvclk = devm_clk_get(dev, "xvclk");
++	if (IS_ERR(s5k3l6xx->xvclk))
++		s5k3l6xx->xvclk = devm_clk_get(dev, NULL);
++	if (IS_ERR(s5k3l6xx->xvclk))
++		return dev_err_probe(dev, PTR_ERR(s5k3l6xx->xvclk), "Failed to get xvclk\n");
++
++	s5k3l6xx->power_gpio = devm_gpiod_get_optional(dev, "power", GPIOD_OUT_LOW);
++	if (IS_ERR(s5k3l6xx->power_gpio))
++		return dev_err_probe(dev, PTR_ERR(s5k3l6xx->power_gpio), "Failed to get power-gpios\n");
++
++	s5k3l6xx->reset_gpio = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
++	if (IS_ERR(s5k3l6xx->reset_gpio))
++		return dev_err_probe(dev, PTR_ERR(s5k3l6xx->reset_gpio), "Failed to get reset-gpios\n");
++
++	s5k3l6xx->pwdn_gpio = devm_gpiod_get_optional(dev, "pwdn", GPIOD_OUT_LOW);
++	if (IS_ERR(s5k3l6xx->pwdn_gpio))
++		return dev_err_probe(dev, PTR_ERR(s5k3l6xx->pwdn_gpio), "Failed to get pwdn-gpios\n");
++
++	ret = s5k3l6xx_configure_regulators(s5k3l6xx);
++	if (ret)
++		return dev_err_probe(dev, ret, "Failed to get power regulators\n");
++
++	mutex_init(&s5k3l6xx->mutex);
++	spin_lock_init(&s5k3l6xx->af_lock);
++	INIT_WORK(&s5k3l6xx->af_work, a51_s5k3l6_af_work);
++	WRITE_ONCE(g_a51_s5k3l6, s5k3l6xx);
++
++	sd = &s5k3l6xx->subdev;
++	v4l2_i2c_subdev_init(sd, client, &s5k3l6xx_subdev_ops);
++	ret = s5k3l6xx_initialize_controls(s5k3l6xx);
++	if (ret)
++		goto err_destroy_mutex;
++
++	ret = __s5k3l6xx_power_on(s5k3l6xx);
++	if (ret)
++		goto err_free_handler;
++
++	ret = s5k3l6xx_check_sensor_id(s5k3l6xx, client);
++	if (ret)
++		goto err_power_off;
++
++#ifdef CONFIG_VIDEO_V4L2_SUBDEV_API
++	sd->internal_ops = &s5k3l6xx_internal_ops;
++	sd->flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++#endif
++#if defined(CONFIG_MEDIA_CONTROLLER)
++	s5k3l6xx->pad.flags = MEDIA_PAD_FL_SOURCE;
++	sd->entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	ret = media_entity_pads_init(&sd->entity, 1, &s5k3l6xx->pad);
++	if (ret < 0)
++		goto err_power_off;
++#endif
++
++	snprintf(sd->name, sizeof(sd->name), "ov13858 %s", dev_name(&client->dev));
++	ret = v4l2_async_register_subdev_sensor(sd);
++	if (ret) {
++		dev_err(dev, "v4l2 async register subdev failed\n");
++		goto err_clean_entity;
++	}
++
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++	pm_runtime_idle(dev);
++
++	return 0;
++
++err_clean_entity:
++#if defined(CONFIG_MEDIA_CONTROLLER)
++	media_entity_cleanup(&sd->entity);
++#endif
++err_power_off:
++	__s5k3l6xx_power_off(s5k3l6xx);
++err_free_handler:
++	v4l2_ctrl_handler_free(&s5k3l6xx->ctrl_handler);
++err_destroy_mutex:
++	mutex_destroy(&s5k3l6xx->mutex);
++
++	return ret;
++}
++
++static void s5k3l6xx_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct s5k3l6xx *s5k3l6xx = to_s5k3l6xx(sd);
++
++	WRITE_ONCE(g_a51_s5k3l6, NULL);
++	cancel_work_sync(&s5k3l6xx->af_work);
++	v4l2_async_unregister_subdev(sd);
++#if defined(CONFIG_MEDIA_CONTROLLER)
++	media_entity_cleanup(&sd->entity);
++#endif
++	v4l2_ctrl_handler_free(&s5k3l6xx->ctrl_handler);
++	mutex_destroy(&s5k3l6xx->mutex);
++
++	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev))
++		__s5k3l6xx_power_off(s5k3l6xx);
++	pm_runtime_set_suspended(&client->dev);
++}
++
++#if IS_ENABLED(CONFIG_OF)
++static const struct of_device_id s5k3l6xx_of_match[] = {
++	{ .compatible = "samsung,s5k3l6" },
++	{ .compatible = "samsung,s5k3l6xx" },
++	{},
++};
++MODULE_DEVICE_TABLE(of, s5k3l6xx_of_match);
++#endif
++
++static const struct i2c_device_id s5k3l6xx_match_id[] = {
++	{ "samsung,s5k3l6xx", 0 },
++	{},
++};
++
++static struct i2c_driver s5k3l6xx_i2c_driver = {
++	.driver = {
++		.name = S5K3L6XX_NAME,
++		.pm = &s5k3l6xx_pm_ops,
++		.of_match_table = of_match_ptr(s5k3l6xx_of_match),
++	},
++	.probe		= &s5k3l6xx_probe,
++	.remove		= &s5k3l6xx_remove,
++	.id_table	= s5k3l6xx_match_id,
++};
++
++static int __init sensor_mod_init(void)
++{
++	return i2c_add_driver(&s5k3l6xx_i2c_driver);
++}
++
++static void __exit sensor_mod_exit(void)
++{
++	i2c_del_driver(&s5k3l6xx_i2c_driver);
++}
++
++device_initcall_sync(sensor_mod_init);
++module_exit(sensor_mod_exit);
++
++MODULE_DESCRIPTION("Samsung s5k3l6xx sensor driver");
++MODULE_LICENSE("GPL v2");
+-- 
+2.56.1

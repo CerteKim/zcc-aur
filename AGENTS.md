@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 57 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，其余按序重编号为 `0001..0057`），
+* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 68 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，其余按序重编号为 `0001..0057`，并新增 `0058..0068`），
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -166,6 +166,10 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0057 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: add venus-sec-non-pixel node for encoder ARP`。在 EL1 板级 DTS 新增 `venus-sec-non-pixel` 节点（`compatible = "certe,sc8180x-venus-sec-non-pixel"`、`iommus = <&apps_smmu 0x2304 0x60>`、`qcom,secure-vmid = <0xb>`，SID 来自本机 ACPI IORT `\_SB.GPU0` `0x40bxxxx`），供 `xiaomi-book-iris` `0.3.0+` 编码器分配 `CP_NONPIXEL` ARP 缓冲；EL2 overlay 保持其 `disabled`。 |
 | 0058 | `soc: qcom: pmic_glink_altmode: fix SC8180X DP altmode handling`。修复 7.3 主线在 SC8180X 上的 4 处 USB-C DP Alt Mode 缺陷：（1）`pmic_glink_altmode_sc8180xp_notify()` 漏设 `alt_port->mux_ctrl = mux`，导致 `mux_ctrl` 恒为 0（`NO_CONN`），worker 永远把 SBU mux 切到 `SAFE` 而从不调 `enable_dp()`；（2）`svid` 原只认 `mux == 2`（4-lane DP），补上 `mux == 3`（`MUX_CTRL_STATE_USB3_DP`，带 USB 的 HDMI/DP 扩展坞）；（3）SC8180X 的 `mode`（1-based `DPAM_HPD_A`）同步减 `DPAM_HPD_A` 对齐 0-based `TYPEC_MODAL_STATE()`；（4）拔线时 SC8180X 报 `mux=0, svid=0`，在 `MUX_CTRL_STATE_NO_CONN` 分支补发 `drm_aux_hpd_bridge_notify(disconnected)`，消除拔出后幽灵副屏并防止翻面反插时 `qmp_combo_typec_switch_set()` 在 DP 仍运行状态下硬复位 PHY 触发看门狗重启。**通用主线回归，值得发上游**。 |
 | 0059 | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable USB-C DisplayPort output`。经本机 ACPI DSDT（`\_SB.UCS0`）核实 Port 0 的 orientation/SBU mux GPIO（38/152/100）与现有 DTS 一致且无外置 retimer；启用 `&mdss_dp0` 并将其 `mdss_dp0_out`（`data-lanes = <0 1>`）与 `&usb_prim_qmpphy_dp_in` 互连，同时修正 `&usb_prim_qmpphy` 写反的 `vdda-phy-supply`（`0p88`）/`vdda-pll-supply`（`1p2`）。实机验收正插、反插、热插拔与直接拔出均正常。 |
+| 0058 (7.3.8) | `drm/bridge: aux-hpd-bridge: cache and replay HPD status on hpd_enable`。开机前已插着 USB-C 外接屏时，`pmic_glink_altmode` 可能早于 `msm` 发出 `connected` 通知而被丢弃；在 `aux-hpd-bridge` 缓存 `last_status` 并在 `.hpd_enable()` 重放，修复冷启动外接屏不亮（参考 `kanco107/googlebookos-xiaomi-book-s-12.4`）。 |
+| 0059–0062 (7.3.8) | 前后双摄全链路支持（参考 `googlebookos_surface_pro_x` 与 `kanco107/googlebookos-xiaomi-book-s-12.4`）：`0059` 移植 SC8180X `qcom-camss`（含 1-cycle D-PHY 接收延迟、VFE-lite FIFO 与 halt/reset 修复、单传感器立即注册 subdev）；`0060` 在 `qcom_spmi-regulator` 暴露 PMIC A 摄像头 LDO（L1A/L2A/L10A/L14A/L17A）；`0061` 加入前置 5MP `gc5035` 与后置 13MP `s5k3l6`（含 `GT9769T` VCM）驱动；`0062` 在板级 DTS 描述 `cci0`、`isp@acb3000`、摄像头 LDO 与双摄节点。 |
+| 0063–0064 (7.3.8) | EL2 Wi-Fi 与 MPSS 内核侧支持（参考 `kanco107/googlebookos-xiaomi-book-s-12.4`）：`0063` 为 `rmtfs_mem` 增加 `qcom,el2-preassigned` 属性以跳过 EL2 下不可用的 `qcom_scm_assign_mem()`；`0064` 在 `sc8180x-el2.dtso` 为 `&remoteproc_mpss` 加 `qcom,broken-reset`/`qcom,needs-tzmem`、为 `&rmtfs_mem` 加 `qcom,el2-preassigned`、为 `&wifi` 加 `qcom,msa-fixed-perm`（需搭配支持 MPSS RPMh 投票与 `rmtfs_mem` 预授权的 `qebspil`）。 |
+| 0065–0068 (7.3.8) | EL2 全功能对齐补丁：`0065` 在 `remoteproc_sysfs.c` 中对带 `qcom,broken-reset` 的 `RPROC_ATTACHED` 节点暴露真实 DT `firmware-name`（解决 `pd-mapper`/`tqftpserv` 找不到 `wlanmdsp.mbn` 导致 EL2 Wi-Fi 起不来）；`0066` 在 `qcom_q6v5_pas.c` 中遇到 EL2 下 SMP2P 返回 `-ENODEV` 时仍 attach 到 `qebspil` 预启动的 ADSP/CDSP/SLPI（恢复声音与传感器）；`0067` 在 `sc8180x-el2.dtso` 重新放开 `pmic-glink` 与 `mdss_dp0`（恢复电池电量与 Type-C DP）；`0068` 在 `sc8180x-el2.dtso` 启用 `videocc`/`venus`/`venus_sec_non_pixel`（`qcom,secure-vmid = <0>` 跳过 EL1 SCM 页表共享）并新增 `venus-firmware`（SID `0x2342`），配合 `iris-vaapi-sc8180` 的 EL2 no-TZ 启动实现 EL2 零拷贝 VA-API 硬件编解码。 |
 
 ---
 

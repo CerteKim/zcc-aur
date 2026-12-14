@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:56:00 +0800
+Subject: [PATCH 60/64] regulator: qcom_spmi: add Xiaomi Book S 12.4 camera
+ LDO table
+
+Expose the PMIC A (pmic@1) camera LDO rails (L1A, L2A, L10A, L14A, L17A)
+used by the front GC5035 and rear S5K3L6 camera sensors on the Xiaomi
+Book S 12.4.
+
+Adapted from kanco107/googlebookos-xiaomi-book-s-12.4.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+diff --git a/drivers/regulator/qcom_spmi-regulator.c b/drivers/regulator/qcom_spmi-regulator.c
+--- a/drivers/regulator/qcom_spmi-regulator.c
++++ b/drivers/regulator/qcom_spmi-regulator.c
+@@ -2478,7 +2478,18 @@
+ 	{ }
+ };
+ 
++/* Xiaomi Book S 12.4 (a51) camera-only SPMI LDO table on PMIC A (pmic@1). */
++static const struct spmi_regulator_data a51_camera_regulators[] = {
++	{ "l1",  0x4000, "vdd_l1" },
++	{ "l2",  0x4100, "vdd_l2" },
++	{ "l10", 0x4900, "vdd_l10" },
++	{ "l14", 0x4d00, "vdd_l14" },
++	{ "l17", 0x5000, "vdd_l17" },
++	{ }
++};
++
+ static const struct of_device_id qcom_spmi_regulator_match[] = {
++	{ .compatible = "xiaomi,a51-camera-spmi-regulators", .data = a51_camera_regulators },
+ 	{ .compatible = "qcom,pm6125-regulators", .data = &pm6125_regulators },
+ 	{ .compatible = "qcom,pm660-regulators", .data = &pm660_regulators },
+ 	{ .compatible = "qcom,pm660l-regulators", .data = &pm660l_regulators },
+-- 
+2.56.1

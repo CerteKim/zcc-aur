@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:58:00 +0800
+Subject: [PATCH 62/64] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable
+ front and rear cameras
+
+Describe the SC8180X CAMSS ISP, CCI0 controller, PMIC A camera LDO
+rails (L1A/L2A/L10A/L14A/L17A), rear Samsung S5K3L6 (CSIPHY0 4-lane)
+and front GalaxyCore GC5035 (CSIPHY2 2-lane) sensors on the Xiaomi
+Book S 12.4.
+
+Adapted from kanco107/googlebookos-xiaomi-book-s-12.4.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -1701,3 +1701,247 @@
+ 	};
+ };
+ 
++
++&soc {
++	cci0: cci@ac4a000 {
++		compatible = "qcom,sc8180x-cci", "qcom,msm8996-cci";
++		reg = <0 0x0ac4a000 0 0x1000>;
++		interrupts = <GIC_SPI 460 IRQ_TYPE_EDGE_RISING>;
++		power-domains = <&camcc 7>;
++		clocks = <&camcc 5>,
++			 <&camcc 125>,
++			 <&camcc 17>,
++			 <&camcc 8>,
++			 <&camcc 9>;
++		clock-names = "camnoc_axi", "slow_ahb_src", "cpas_ahb", "cci", "cci_src";
++		assigned-clocks = <&camcc 9>;
++		assigned-clock-rates = <37500000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&a51_cam_cci0_pins>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "okay";
++
++		i2c-bus@0 {
++			reg = <0>;
++			clock-frequency = <100000>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			/* Rear camera: Samsung S5K3L6 13MP (ACPI \_SB.CAMS / QCOM0429) */
++			camera@10 {
++				compatible = "samsung,s5k3l6";
++				reg = <0x10>;
++				power-domains = <&camcc 7>;
++				clocks = <&camcc 99>;
++				clock-names = "xvclk";
++				assigned-clocks = <&camcc 99>;
++				assigned-clock-rates = <24000000>;
++				pinctrl-names = "default";
++				pinctrl-0 = <&a51_cam_rear_mclk_pins>;
++				reset-gpios = <&tlmm 22 GPIO_ACTIVE_HIGH>;
++				power-gpios = <&tlmm 125 GPIO_ACTIVE_HIGH>;
++				avdd-supply = <&a51_cam_l2a>;
++				iovdd-supply = <&a51_cam_l14a>;
++				dvdd-supply = <&a51_cam_l17a>;
++				orientation = <1>;
++
++				port {
++					a51_rear_out: endpoint {
++						bus-type = <4>;
++						clock-lanes = <0>;
++						data-lanes = <1 2 3 4>;
++						link-frequencies = /bits/ 64 <600000000 284000000>;
++						remote-endpoint = <&a51_rear_in>;
++					};
++				};
++			};
++		};
++
++		i2c-bus@1 {
++			reg = <1>;
++			clock-frequency = <100000>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			/* Front camera: GalaxyCore GC5035 5MP (ACPI \_SB.CAMF / QCOM0406) */
++			camera@37 {
++				compatible = "galaxycore,gc5035";
++				reg = <0x37>;
++				power-domains = <&camcc 7>;
++				clocks = <&camcc 103>;
++				clock-names = "xvclk";
++				assigned-clocks = <&camcc 103>;
++				assigned-clock-rates = <24000000>;
++				pinctrl-names = "default";
++				pinctrl-0 = <&a51_cam_front_mclk_pins>;
++				pwdn-gpios = <&tlmm 131 GPIO_ACTIVE_HIGH>;
++				reset-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
++				iovdd-supply = <&a51_cam_l14a>;
++				dvdd-supply = <&a51_cam_l1a>;
++				avdd-supply = <&a51_cam_l10a>;
++				orientation = <0>;
++
++				port {
++					a51_front_out: endpoint {
++						bus-type = <4>;
++						clock-lanes = <0>;
++						data-lanes = <1 2>;
++						link-frequencies = /bits/ 64 <438000000>;
++						remote-endpoint = <&a51_front_in>;
++					};
++				};
++			};
++		};
++	};
++
++	isp@acb3000 {
++		compatible = "qcom,sc8180x-camss";
++		reg = <0 0x0acb3000 0 0x1000>, <0 0x0acba000 0 0x1000>,
++		      <0 0x0acc8000 0 0x1000>, <0 0x0accf000 0 0x1000>,
++		      <0 0x0ac65000 0 0x1000>, <0 0x0ac66000 0 0x1000>,
++		      <0 0x0ac67000 0 0x1000>, <0 0x0ac68000 0 0x1000>,
++		      <0 0x0acaf000 0 0x4000>, <0 0x0acb6000 0 0x4000>,
++		      <0 0x0acc4000 0 0x4000>, <0 0x0accb000 0 0x4000>;
++		reg-names = "csid0", "csid1", "csid_lite0", "csid_lite1",
++			    "csiphy0", "csiphy1", "csiphy2", "csiphy3",
++			    "vfe0", "vfe1", "vfe_lite0", "vfe_lite1";
++		interrupts = <GIC_SPI 464 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 466 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 468 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 359 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 477 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 478 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 479 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 448 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 465 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 467 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 469 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 360 IRQ_TYPE_EDGE_RISING>;
++		interrupt-names = "csid0", "csid1", "csid_lite0", "csid_lite1",
++				  "csiphy0", "csiphy1", "csiphy2", "csiphy3",
++				  "vfe0", "vfe1", "vfe_lite0", "vfe_lite1";
++		clocks = <&gcc 242>, <&gcc 9>, <&gcc 10>,
++			 <&camcc 5>, <&camcc 7>, <&camcc 17>, <&camcc 125>,
++			 <&camcc 27>, <&camcc 28>, <&camcc 29>, <&camcc 30>,
++			 <&camcc 19>, <&camcc 21>, <&camcc 23>, <&camcc 25>,
++			 <&camcc 39>, <&camcc 38>, <&camcc 41>, <&camcc 42>, <&camcc 44>,
++			 <&camcc 46>, <&camcc 45>, <&camcc 48>, <&camcc 49>, <&camcc 51>,
++			 <&camcc 66>, <&camcc 68>, <&camcc 69>,
++			 <&camcc 71>, <&camcc 73>, <&camcc 74>;
++		clock-names = "gcc_ahb", "gcc_axi_hf", "gcc_axi_sf",
++			      "camnoc_axi", "camnoc_dcd_xo", "cpas_ahb", "slow_ahb_src",
++			      "csiphy0", "csiphy1", "csiphy2", "csiphy3",
++			      "csiphy0_timer", "csiphy1_timer", "csiphy2_timer", "csiphy3_timer",
++			      "vfe0", "vfe0_axi", "vfe0_cphy_rx", "vfe0_csid", "vfe0_dsp",
++			      "vfe1", "vfe1_axi", "vfe1_cphy_rx", "vfe1_csid", "vfe1_dsp",
++			      "vfe_lite0", "vfe_lite0_cphy_rx", "vfe_lite0_csid",
++			      "vfe_lite1", "vfe_lite1_cphy_rx", "vfe_lite1_csid";
++		power-domains = <&camcc 1>, <&camcc 2>, <&camcc 7>;
++		power-domain-names = "ife0", "ife1", "top";
++		interconnects = <&gem_noc 0 0 &config_noc 9 0>,
++				<&mmss_noc 1 0 &mc_virt 1 0>,
++				<&mmss_noc 3 0 &mc_virt 1 0>,
++				<&mmss_noc 2 0 &mc_virt 1 0>;
++		interconnect-names = "ahb", "hf_0", "sf_0", "hf_1";
++		iommus = <&apps_smmu 0xa00 0>, <&apps_smmu 0xa20 0>,
++			 <&apps_smmu 0xa40 0>, <&apps_smmu 0xa60 0>,
++			 <&apps_smmu 0xa80 0>, <&apps_smmu 0xaa0 0>,
++			 <&apps_smmu 0xac0 0>, <&apps_smmu 0xae0 0>,
++			 <&apps_smmu 0xe00 0>, <&apps_smmu 0xe20 0>,
++			 <&apps_smmu 0xe40 0>, <&apps_smmu 0xe60 0>,
++			 <&apps_smmu 0xe80 0>, <&apps_smmu 0xea0 0>,
++			 <&apps_smmu 0xec0 0>, <&apps_smmu 0xee0 0>;
++		status = "okay";
++
++		ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			/* SC8180X Poipu mapping: MCLK0 -> CSIPHY0 (Rear), MCLK2 -> CSIPHY2 (Front) */
++			port@0 {
++				reg = <0>;
++				a51_rear_in: endpoint {
++					remote-endpoint = <&a51_rear_out>;
++					clock-lanes = <7>;
++					data-lanes = <0 1 2 3>;
++				};
++			};
++
++			port@2 {
++				reg = <2>;
++				a51_front_in: endpoint {
++					remote-endpoint = <&a51_front_out>;
++					clock-lanes = <7>;
++					data-lanes = <0 1>;
++				};
++			};
++		};
++	};
++};
++
++&spmi_bus {
++	pmic@1 {
++		camera-regulators {
++			compatible = "xiaomi,a51-camera-spmi-regulators";
++			vdd_l1-supply = <&vreg_s6c_1p35>;
++			vdd_l2-supply = <&vreg_bob>;
++			vdd_l10-supply = <&vreg_bob>;
++			vdd_l14-supply = <&vreg_s5a_2p0>;
++			vdd_l17-supply = <&vreg_bob>;
++
++			a51_cam_l1a: l1 {
++				regulator-name = "a51-camera-ldo1a";
++				regulator-min-microvolt = <1200000>;
++				regulator-max-microvolt = <1200000>;
++			};
++
++			a51_cam_l2a: l2 {
++				regulator-name = "a51-camera-ldo2a";
++				regulator-min-microvolt = <2800000>;
++				regulator-max-microvolt = <2800000>;
++			};
++
++			a51_cam_l10a: l10 {
++				regulator-name = "a51-camera-ldo10a";
++				regulator-min-microvolt = <2850000>;
++				regulator-max-microvolt = <2856000>;
++			};
++
++			a51_cam_l14a: l14 {
++				regulator-name = "a51-camera-ldo14a";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++			};
++
++			a51_cam_l17a: l17 {
++				regulator-name = "a51-camera-ldo17a";
++				regulator-min-microvolt = <2800000>;
++				regulator-max-microvolt = <2800000>;
++			};
++		};
++	};
++};
++
++&tlmm {
++	a51_cam_cci0_pins: camera-cci0-state {
++		pins = "gpio17", "gpio18", "gpio19", "gpio20";
++		function = "cci_i2c";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++
++	a51_cam_rear_mclk_pins: camera-rear-mclk-state {
++		pins = "gpio13";
++		function = "cam_mclk";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	a51_cam_front_mclk_pins: camera-front-mclk-state {
++		pins = "gpio15";
++		function = "cam_mclk";
++		drive-strength = <2>;
++		bias-disable;
++	};
++};
+-- 
+2.56.1

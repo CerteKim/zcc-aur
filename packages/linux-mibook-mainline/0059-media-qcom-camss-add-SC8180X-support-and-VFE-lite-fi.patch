@@ -1,0 +1,1332 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:55:00 +0800
+Subject: [PATCH 59/64] media: qcom: camss: add SC8180X support and VFE-lite
+ FIFO fixes
+
+Port SC8180X CAMSS support (CAMSS_8180X CSIPHY/CSID/VFE/VFE-lite
+resources, 1-cycle D-PHY data-lane receive delay, balanced s_stream
+unwind, VFE-lite 2-deep FIFO and halt/reset fixes, and immediate
+per-sensor subdev node registration) to Linux 7.3.8.
+
+Adapted from lhf1a/googlebookos_surface_pro_x and
+kanco107/googlebookos-xiaomi-book-s-12.4.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+diff --git a/drivers/media/platform/qcom/camss/camss-csid-gen2.c b/drivers/media/platform/qcom/camss/camss-csid-gen2.c
+--- a/drivers/media/platform/qcom/camss/camss-csid-gen2.c
++++ b/drivers/media/platform/qcom/camss/camss-csid-gen2.c
+@@ -279,8 +279,15 @@
+ 	val = 1 << RDI_CFG0_BYTE_CNTR_EN;
+ 	val |= 1 << RDI_CFG0_FORMAT_MEASURE_EN;
+ 	val |= 1 << RDI_CFG0_TIMESTAMP_EN;
+-	/* note: for non-RDI path, this should be format->decode_format */
+-	val |= DECODE_FORMAT_PAYLOAD_ONLY << RDI_CFG0_DECODE_FORMAT;
++	if (input_format->code == MEDIA_BUS_FMT_SBGGR10_2X8_PADHI_LE ||
++	    input_format->code == MEDIA_BUS_FMT_Y10_2X8_PADHI_LE) {
++		val |= format->decode_format << RDI_CFG0_DECODE_FORMAT;
++		val |= PLAIN_FORMAT_PLAIN16 << RDI_CFG0_PLAIN_FORMAT;
++		val |= PLAIN_ALIGNMENT_LSB << RDI_CFG0_PLAIN_ALIGNMENT;
++	} else {
++		/* note: for non-RDI path, this should be format->decode_format */
++		val |= DECODE_FORMAT_PAYLOAD_ONLY << RDI_CFG0_DECODE_FORMAT;
++	}
+ 	val |= format->data_type << RDI_CFG0_DATA_TYPE;
+ 	val |= vc << RDI_CFG0_VIRTUAL_CHANNEL;
+ 	val |= dt_id << RDI_CFG0_DT_ID;
+@@ -318,7 +325,10 @@
+ 	writel_relaxed(val, csid->base + CSID_RDI_CTRL(port));
+ 
+ 	val = readl_relaxed(csid->base + CSID_RDI_CFG0(port));
+-	val |=  enable << RDI_CFG0_ENABLE;
++	if (enable)
++		val |= BIT(RDI_CFG0_ENABLE);
++	else
++		val &= ~BIT(RDI_CFG0_ENABLE);
+ 	writel_relaxed(val, csid->base + CSID_RDI_CFG0(port));
+ }
+ 
+@@ -330,12 +340,22 @@
+ 	/* Loop through all enabled ports and configure a stream for each */
+ 	for (i = 0; i < MSM_CSID_MAX_SRC_STREAMS; i++)
+ 		if (csid->phy.en_vc & BIT(i)) {
+-			if (tg->enabled)
+-				__csid_configure_testgen(csid, enable, i, 0);
+-
+-			__csid_configure_rdi_stream(csid, enable, i, 0);
+-			__csid_configure_rx(csid, &csid->phy, 0);
+-			__csid_ctrl_rdi(csid, enable, i);
++			if (enable) {
++				if (tg->enabled)
++					__csid_configure_testgen(csid, enable, i, 0);
++
++				__csid_configure_rx(csid, &csid->phy, 0);
++				__csid_configure_rdi_stream(csid, enable, i, 0);
++				wmb();
++				__csid_ctrl_rdi(csid, enable, i);
++			} else {
++				if (tg->enabled)
++					__csid_configure_testgen(csid, 0, i, 0);
++
++				__csid_ctrl_rdi(csid, 0, i);
++				wmb();
++				__csid_configure_rdi_stream(csid, 0, i, 0);
++			}
+ 		}
+ }
+ 
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csid.c b/drivers/media/platform/qcom/camss/camss-csid.c
+--- a/drivers/media/platform/qcom/camss/camss-csid.c
++++ b/drivers/media/platform/qcom/camss/camss-csid.c
+@@ -425,6 +425,20 @@
+ 		1,
+ 	},
+ 	{
++		MEDIA_BUS_FMT_Y10_2X8_PADHI_LE,
++		MIPI_CSI2_DT_RAW10,
++		DECODE_FORMAT_UNCOMPRESSED_10_BIT,
++		16,
++		1,
++	},
++	{
++		MEDIA_BUS_FMT_SBGGR10_2X8_PADHI_LE,
++		MIPI_CSI2_DT_RAW10,
++		DECODE_FORMAT_UNCOMPRESSED_10_BIT,
++		16,
++		1,
++	},
++	{
+ 		MEDIA_BUS_FMT_SBGGR12_1X12,
+ 		MIPI_CSI2_DT_RAW12,
+ 		DECODE_FORMAT_UNCOMPRESSED_12_BIT,
+@@ -777,10 +791,8 @@
+ 			return -ENOLINK;
+ 	}
+ 
+-	if (csid->phy.need_vc_update) {
+-		csid->res->hw_ops->configure_stream(csid, enable);
+-		csid->phy.need_vc_update = false;
+-	}
++	csid->res->hw_ops->configure_stream(csid, enable);
++	csid->phy.need_vc_update = false;
+ 
+ 	return 0;
+ }
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+--- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+@@ -1105,6 +1105,10 @@
+ 			val = r->reg_data;
+ 			break;
+ 		}
++		/* SC8180X native D-PHY uses a one-cycle data-lane receive delay. */
++		if (csiphy->camss->res->version == CAMSS_8180X &&
++		    r->reg_addr <= 0x600 && !(r->reg_addr & 0x1ff))
++			val |= 1;
+ 		writel_relaxed(val, csiphy->base + r->reg_addr);
+ 		if (r->delay_us)
+ 			udelay(r->delay_us);
+@@ -1133,6 +1137,7 @@
+ 	case CAMSS_6150:
+ 	case CAMSS_6350:
+ 	case CAMSS_7280:
++	case CAMSS_8180X:
+ 	case CAMSS_8250:
+ 	case CAMSS_8280XP:
+ 	case CAMSS_8300:
+@@ -1235,6 +1240,7 @@
+ 		regs->lane_regs = &lane_regs_sm8250[0];
+ 		regs->lane_array_size = ARRAY_SIZE(lane_regs_sm8250);
+ 		break;
++	case CAMSS_8180X:
+ 	case CAMSS_8280XP:
+ 		regs->lane_regs = &lane_regs_sc8280xp[0];
+ 		regs->lane_array_size = ARRAY_SIZE(lane_regs_sc8280xp);
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy.c b/drivers/media/platform/qcom/camss/camss-csiphy.c
+--- a/drivers/media/platform/qcom/camss/camss-csiphy.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy.c
+@@ -324,10 +324,14 @@
+ 	struct csiphy_device *csiphy = v4l2_get_subdevdata(sd);
+ 	int ret = 0;
+ 
+-	if (enable)
++	if (enable) {
+ 		ret = csiphy_stream_on(csiphy);
+-	else
++		if (!ret)
++			camss_set_privacy_led(csiphy->camss, csiphy->id, true);
++	} else {
++		camss_set_privacy_led(csiphy->camss, csiphy->id, false);
+ 		csiphy_stream_off(csiphy);
++	}
+ 
+ 	return ret;
+ }
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe-17x.c b/drivers/media/platform/qcom/camss/camss-vfe-17x.c
+--- a/drivers/media/platform/qcom/camss/camss-vfe-17x.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe-17x.c
+@@ -46,6 +46,7 @@
+ #define		MASK_0_CAMIF_SOF			BIT(0)
+ #define		MASK_0_CAMIF_EOF			BIT(1)
+ #define		MASK_0_RDI_REG_UPDATE(n)		BIT((n) + 5)
++#define		MASK_0_BUS_TOP_IRQ			BIT(9)
+ #define		MASK_0_IMAGE_MASTER_n_PING_PONG(n)	BIT((n) + 8)
+ #define		MASK_0_IMAGE_COMPOSITE_DONE_n(n)	BIT((n) + 25)
+ #define		MASK_0_RESET_ACK			BIT(31)
+@@ -115,7 +116,11 @@
+ #define		STATUS0_COMP_OVERWRITE		BIT(12)
+ #define		STATUS0_OVERFLOW		BIT(13)
+ #define		STATUS0_VIOLATION		BIT(14)
+-/* WM_CLIENT_BUF_DONE defined for buffers 0:19 */
++#define		STATUS0_BUS_ERROR_MASK		(STATUS0_COMP_ERROR | \
++						 STATUS0_COMP_OVERWRITE | \
++						 STATUS0_OVERFLOW | \
++						 STATUS0_VIOLATION)
++/* WM_CLIENT_BUF_DONE defined for buffers 0:19 on Full VFE175, 0:3 on VFE Lite */
+ #define		STATUS1_WM_CLIENT_BUF_DONE(n)		BIT(n)
+ #define		STATUS1_EARLY_DONE			BIT(24)
+ #define		STATUS2_DUAL_COMP0_BUF_DONE		BIT(0)
+@@ -131,15 +136,19 @@
+ #define VFE_BUS_IRQ_CLEAR_GLOBAL		(0x2068)
+ 
+ #define VFE_BUS_WM_DEBUG_STATUS_CFG		(0x226c)
++#define VFE_BUS_WM_DEBUG_STATUS_0		(0x2270)
+ #define		DEBUG_STATUS_CFG_STATUS0(n)	BIT(n)
+ #define		DEBUG_STATUS_CFG_STATUS1(n)	BIT(8 + (n))
+ 
+ #define VFE_BUS_WM_ADDR_SYNC_FRAME_HEADER	(0x2080)
+ 
+ #define VFE_BUS_WM_ADDR_SYNC_NO_SYNC		(0x2084)
+-#define		BUS_VER2_MAX_CLIENTS (24)
++#define		BUS_VER2_MAX_CLIENTS		(20)
++#define		BUS_VER2_LITE_MAX_CLIENTS	(4)
+ #define		WM_ADDR_NO_SYNC_DEFAULT_VAL \
+ 				((1 << BUS_VER2_MAX_CLIENTS) - 1)
++#define		WM_ADDR_NO_SYNC_LITE_VAL \
++				((1 << BUS_VER2_LITE_MAX_CLIENTS) - 1)
+ 
+ #define VFE_BUS_WM_CGC_OVERRIDE			(0x200c)
+ #define		WM_CGC_OVERRIDE_ALL		(0xFFFFF)
+@@ -183,18 +192,31 @@
+ 
+ static void vfe_global_reset(struct vfe_device *vfe)
+ {
+-	u32 reset_bits = GLOBAL_RESET_CMD_CORE		|
+-			 GLOBAL_RESET_CMD_CAMIF		|
+-			 GLOBAL_RESET_CMD_BUS		|
+-			 GLOBAL_RESET_CMD_BUS_BDG	|
+-			 GLOBAL_RESET_CMD_REGISTER	|
+-			 GLOBAL_RESET_CMD_TESTGEN	|
+-			 GLOBAL_RESET_CMD_DSP		|
+-			 GLOBAL_RESET_CMD_IDLE_CGC	|
+-			 GLOBAL_RESET_CMD_RDI0		|
+-			 GLOBAL_RESET_CMD_RDI1		|
+-			 GLOBAL_RESET_CMD_RDI2		|
+-			 GLOBAL_RESET_CMD_RDI3;
++	u32 reset_bits;
++
++	if (vfe_is_lite(vfe)) {
++		reset_bits = GLOBAL_RESET_CMD_CORE	|
++			     GLOBAL_RESET_CMD_BUS	|
++			     GLOBAL_RESET_CMD_REGISTER	|
++			     GLOBAL_RESET_CMD_IDLE_CGC	|
++			     GLOBAL_RESET_CMD_RDI0	|
++			     GLOBAL_RESET_CMD_RDI1	|
++			     GLOBAL_RESET_CMD_RDI2	|
++			     GLOBAL_RESET_CMD_RDI3;
++	} else {
++		reset_bits = GLOBAL_RESET_CMD_CORE	|
++			     GLOBAL_RESET_CMD_CAMIF	|
++			     GLOBAL_RESET_CMD_BUS	|
++			     GLOBAL_RESET_CMD_BUS_BDG	|
++			     GLOBAL_RESET_CMD_REGISTER	|
++			     GLOBAL_RESET_CMD_TESTGEN	|
++			     GLOBAL_RESET_CMD_DSP	|
++			     GLOBAL_RESET_CMD_IDLE_CGC	|
++			     GLOBAL_RESET_CMD_RDI0	|
++			     GLOBAL_RESET_CMD_RDI1	|
++			     GLOBAL_RESET_CMD_RDI2	|
++			     GLOBAL_RESET_CMD_RDI3;
++	}
+ 
+ 	writel_relaxed(BIT(31), vfe->base + VFE_IRQ_MASK_0);
+ 
+@@ -206,12 +228,19 @@
+ 
+ static void vfe_wm_start(struct vfe_device *vfe, u8 wm, struct vfe_line *line)
+ {
++	struct v4l2_pix_format_mplane *pix =
++		&line->video_out.active_fmt.fmt.pix_mp;
++	u32 stride = pix->plane_fmt[0].bytesperline ?
++		     pix->plane_fmt[0].bytesperline : pix->width;
++	u32 height = pix->height;
+ 	u32 val;
+ 
+-	/*Set Debug Registers*/
+-	val = DEBUG_STATUS_CFG_STATUS0(1) |
+-	      DEBUG_STATUS_CFG_STATUS0(7);
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_DEBUG_STATUS_CFG);
++	/* Set Debug Registers (Full VFE only; VFE Lite does not implement 0x226c) */
++	if (!vfe_is_lite(vfe)) {
++		val = DEBUG_STATUS_CFG_STATUS0(1) |
++		      DEBUG_STATUS_CFG_STATUS0(7);
++		writel_relaxed(val, vfe->base + VFE_BUS_WM_DEBUG_STATUS_CFG);
++	}
+ 
+ 	/* BUS_WM_INPUT_IF_ADDR_SYNC_FRAME_HEADER */
+ 	writel_relaxed(0, vfe->base + VFE_BUS_WM_ADDR_SYNC_FRAME_HEADER);
+@@ -222,35 +251,54 @@
+ 
+ 	writel_relaxed(0x0, vfe->base + VFE_BUS_WM_TEST_BUS_CTRL);
+ 
+-	/* if addr_no_sync has default value then config the addr no sync reg */
+-	val = WM_ADDR_NO_SYNC_DEFAULT_VAL;
++	/* Configure addr no-sync mask (4 clients on VFE Lite, 20 on Full VFE) */
++	val = vfe_is_lite(vfe) ? WM_ADDR_NO_SYNC_LITE_VAL : WM_ADDR_NO_SYNC_DEFAULT_VAL;
+ 	writel_relaxed(val, vfe->base + VFE_BUS_WM_ADDR_SYNC_NO_SYNC);
+ 
+ 	writel_relaxed(0xf, vfe->base + VFE_BUS_WM_BURST_LIMIT(wm));
+-
+-	val = WM_BUFFER_DEFAULT_WIDTH;
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_BUFFER_WIDTH_CFG(wm));
+-
+-	val = 0;
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_BUFFER_HEIGHT_CFG(wm));
+-
+-	val = 0;
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_PACKER_CFG(wm)); // XXX 1 for PLAIN8?
+-
+-	/* Configure stride for RDIs */
+-	val = WM_STRIDE_DEFAULT_STRIDE;
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_STRIDE(wm));
+-
+-	/* Enable WM */
+-	val = 1 << WM_CFG_EN |
+-	      MODE_MIPI_RAW << WM_CFG_MODE;
+-	writel_relaxed(val, vfe->base + VFE_BUS_WM_CFG(wm));
++	writel_relaxed(stride * height, vfe->base + VFE_BUS_WM_FRAME_INC(wm));
++	writel_relaxed(WM_BUFFER_DEFAULT_WIDTH, vfe->base + VFE_BUS_WM_BUFFER_WIDTH_CFG(wm));
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_BUFFER_HEIGHT_CFG(wm));
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_PACKER_CFG(wm));
++	writel_relaxed(WM_STRIDE_DEFAULT_STRIDE, vfe->base + VFE_BUS_WM_STRIDE(wm));
++
++	/* No dropped frames, one IRQ per frame */
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_FRAMEDROP_PERIOD(wm));
++	writel_relaxed(1, vfe->base + VFE_BUS_WM_FRAMEDROP_PATTERN(wm));
++	writel_relaxed(0, vfe->base + VFE_BUS_WM_IRQ_SUBSAMPLE_PERIOD(wm));
++	writel_relaxed(1, vfe->base + VFE_BUS_WM_IRQ_SUBSAMPLE_PATTERN(wm));
++
++	/*
++	 * Subscribe solely to STATUS1_WM_CLIENT_BUF_DONE(wm) (and bus errors
++	 * in Mask 0) so each completed frame fires vfe_buf_done() once.
++	 */
++	val = readl_relaxed(vfe->base + VFE_BUS_IRQ_MASK(0));
++	val |= STATUS0_BUS_ERROR_MASK;
++	writel_relaxed(val, vfe->base + VFE_BUS_IRQ_MASK(0));
++
++	val = readl_relaxed(vfe->base + VFE_BUS_IRQ_MASK(1));
++	val |= STATUS1_WM_CLIENT_BUF_DONE(wm);
++	writel_relaxed(val, vfe->base + VFE_BUS_IRQ_MASK(1));
++
++	/*
++	 * Defer WM_CFG_EN until vfe_wm_update() writes buf[0]'s real IOVA into
++	 * the 2-deep VFE_BUS_WM_IMAGE_ADDR FIFO so no dummy address shifts frames.
++	 */
++	wmb();
+ }
+ 
+ static void vfe_wm_stop(struct vfe_device *vfe, u8 wm)
+ {
++	u32 val;
++
++	val = readl_relaxed(vfe->base + VFE_BUS_IRQ_MASK(1));
++	val &= ~STATUS1_WM_CLIENT_BUF_DONE(wm);
++	writel_relaxed(val, vfe->base + VFE_BUS_IRQ_MASK(1));
++	wmb();
++
+ 	/* Disable WM */
+ 	writel_relaxed(0, vfe->base + VFE_BUS_WM_CFG(wm));
++	wmb();
+ }
+ 
+ static void vfe_wm_update(struct vfe_device *vfe, u8 wm, u32 addr,
+@@ -260,8 +308,16 @@
+ 		&line->video_out.active_fmt.fmt.pix_mp;
+ 	u32 stride = pix->plane_fmt[0].bytesperline;
+ 
++	if (!addr)
++		addr = (u32)vfe->camss->dummy_buf_iova;
++
+ 	writel_relaxed(addr, vfe->base + VFE_BUS_WM_IMAGE_ADDR(wm));
+-	writel_relaxed(stride * pix->height, vfe->base + VFE_BUS_WM_FRAME_INC(wm));
++	writel_relaxed((addr == (u32)vfe->camss->dummy_buf_iova) ? 0 : (stride * pix->height),
++		       vfe->base + VFE_BUS_WM_FRAME_INC(wm));
++	wmb();
++	writel_relaxed((1 << WM_CFG_EN) | (MODE_MIPI_RAW << WM_CFG_MODE),
++		       vfe->base + VFE_BUS_WM_CFG(wm));
++	wmb();
+ }
+ 
+ static void vfe_reg_update(struct vfe_device *vfe, enum vfe_line_id line_id)
+@@ -285,12 +341,22 @@
+ 
+ static void vfe_enable_irq_common(struct vfe_device *vfe)
+ {
+-	vfe_reg_set(vfe, VFE_IRQ_MASK_0, ~0u);
+-	vfe_reg_set(vfe, VFE_IRQ_MASK_1, ~0u);
++	writel_relaxed(STATUS_0_RESET_ACK | 0x780001e0 | BIT(4) | BIT(7) |
++		       MASK_0_BUS_TOP_IRQ, vfe->base + VFE_IRQ_MASK_0);
++	writel_relaxed(MASK_1_CAMIF_ERROR | MASK_1_VIOLATION |
++		       MASK_1_BUS_BDG_HALT_ACK, vfe->base + VFE_IRQ_MASK_1);
+ 
+-	writel_relaxed(~0u, vfe->base + VFE_BUS_IRQ_MASK(0));
+-	writel_relaxed(~0u, vfe->base + VFE_BUS_IRQ_MASK(1));
+-	writel_relaxed(~0u, vfe->base + VFE_BUS_IRQ_MASK(2));
++	/* Keep VFE_CORE_CFG = 0 for local SOF latching (BIT(4) is slave mode). */
++	writel_relaxed(0, vfe->base + VFE_CORE_CFG);
++
++	/* Override clock gating for bus bridge (VFE TOP 0x3c) */
++	writel_relaxed(0xffffffff, vfe->base + 0x03c);
++	wmb();
++
++	/* Enable bus error IRQs; per-WM completion is enabled in vfe_wm_start() */
++	writel_relaxed(STATUS0_BUS_ERROR_MASK, vfe->base + VFE_BUS_IRQ_MASK(0));
++	writel_relaxed(0, vfe->base + VFE_BUS_IRQ_MASK(1));
++	writel_relaxed(STATUS2_DUAL_COMP_ERROR, vfe->base + VFE_BUS_IRQ_MASK(2));
+ }
+ 
+ static void vfe_isr_halt_ack(struct vfe_device *vfe)
+@@ -328,7 +394,8 @@
+ static irqreturn_t vfe_isr(int irq, void *dev)
+ {
+ 	struct vfe_device *vfe = dev;
+-	u32 status0, status1, vfe_bus_status[VFE_LINE_NUM_MAX];
++	u32 status0, status1;
++	u32 vfe_bus_status[3] = { 0 };
+ 	int i, wm;
+ 
+ 	status0 = readl_relaxed(vfe->base + VFE_IRQ_STATUS_0);
+@@ -337,26 +404,33 @@
+ 	writel_relaxed(status0, vfe->base + VFE_IRQ_CLEAR_0);
+ 	writel_relaxed(status1, vfe->base + VFE_IRQ_CLEAR_1);
+ 
+-	for (i = VFE_LINE_RDI0; i < vfe->res->line_num; i++) {
++	for (i = 0; i < 3; i++) {
+ 		vfe_bus_status[i] = readl_relaxed(vfe->base + VFE_BUS_IRQ_STATUS(i));
+ 		writel_relaxed(vfe_bus_status[i], vfe->base + VFE_BUS_IRQ_CLEAR(i));
+ 	}
+ 
+-	/* Enforce ordering between IRQ reading and interpretation */
++	/*
++	 * Clear Bus sub-controller global IRQ before VFE top-level IRQ with
++	 * barriers so pending bus events are not lost across re-arm.
++	 */
+ 	wmb();
+-
+-	writel_relaxed(CMD_GLOBAL_CLEAR, vfe->base + VFE_IRQ_CMD);
+ 	writel_relaxed(1, vfe->base + VFE_BUS_IRQ_CLEAR_GLOBAL);
++	wmb();
++	writel_relaxed(CMD_GLOBAL_CLEAR, vfe->base + VFE_IRQ_CMD);
+ 
+ 	if (status0 & STATUS_0_RESET_ACK)
+ 		vfe->isr_ops.reset_ack(vfe);
+ 
++	if (status1 & STATUS_1_VIOLATION)
++		vfe_violation_read(vfe);
++
+ 	for (i = VFE_LINE_RDI0; i < vfe->res->line_num; i++)
+ 		if (status0 & STATUS_0_RDI_REG_UPDATE(i))
+ 			vfe->isr_ops.reg_update(vfe, i);
+ 
+ 	for (i = VFE_LINE_RDI0; i < vfe->res->line_num; i++)
+-		if (status0 & STATUS_1_RDI_SOF(i))
++		if ((status1 & STATUS_1_RDI_SOF(i)) ||
++		    (status0 & BIT(27 + i)))
+ 			vfe->isr_ops.sof(vfe, i);
+ 
+ 	for (i = 0; i < MSM_VFE_COMPOSITE_IRQ_NUM; i++)
+@@ -378,7 +452,22 @@
+  */
+ static int vfe_halt(struct vfe_device *vfe)
+ {
+-	/* rely on vfe_disable_output() to stop the VFE */
++	writel_relaxed(0, vfe->base + VFE_IRQ_MASK_0);
++	writel_relaxed(0, vfe->base + VFE_IRQ_MASK_1);
++	writel_relaxed(~0u, vfe->base + VFE_IRQ_CLEAR_0);
++	writel_relaxed(~0u, vfe->base + VFE_IRQ_CLEAR_1);
++	writel_relaxed(CMD_GLOBAL_CLEAR, vfe->base + VFE_IRQ_CMD);
++
++	writel_relaxed(0, vfe->base + VFE_BUS_IRQ_MASK(0));
++	writel_relaxed(0, vfe->base + VFE_BUS_IRQ_MASK(1));
++	writel_relaxed(0, vfe->base + VFE_BUS_IRQ_MASK(2));
++	writel_relaxed(~0u, vfe->base + VFE_BUS_IRQ_CLEAR(0));
++	writel_relaxed(~0u, vfe->base + VFE_BUS_IRQ_CLEAR(1));
++	writel_relaxed(~0u, vfe->base + VFE_BUS_IRQ_CLEAR(2));
++	writel_relaxed(1, vfe->base + VFE_BUS_IRQ_CLEAR_GLOBAL);
++	vfe->reg_update = 0;
++	wmb();
++
+ 	return 0;
+ }
+ 
+@@ -467,52 +556,7 @@
+  */
+ static void vfe_isr_wm_done(struct vfe_device *vfe, u8 wm)
+ {
+-	struct vfe_line *line = &vfe->line[vfe->wm_output_map[wm]];
+-	struct camss_buffer *ready_buf;
+-	struct vfe_output *output;
+-	unsigned long flags;
+-	u32 index;
+-	u64 ts = ktime_get_ns();
+-
+-	spin_lock_irqsave(&vfe->output_lock, flags);
+-
+-	if (vfe->wm_output_map[wm] == VFE_LINE_NONE) {
+-		dev_err_ratelimited(vfe->camss->dev,
+-				    "Received wm done for unmapped index\n");
+-		goto out_unlock;
+-	}
+-	output = &vfe->line[vfe->wm_output_map[wm]].output;
+-
+-	ready_buf = output->buf[0];
+-	if (!ready_buf) {
+-		dev_err_ratelimited(vfe->camss->dev,
+-				    "Missing ready buf %d!\n", output->state);
+-		goto out_unlock;
+-	}
+-
+-	ready_buf->vb.vb2_buf.timestamp = ts;
+-	ready_buf->vb.sequence = output->sequence++;
+-
+-	index = 0;
+-	output->buf[0] = output->buf[1];
+-	if (output->buf[0])
+-		index = 1;
+-
+-	output->buf[index] = vfe_buf_get_pending(output);
+-
+-	if (output->buf[index])
+-		vfe_wm_update(vfe, output->wm_idx[0], output->buf[index]->addr[0], line);
+-	else
+-		output->gen2.active_num--;
+-
+-	spin_unlock_irqrestore(&vfe->output_lock, flags);
+-
+-	vb2_buffer_done(&ready_buf->vb.vb2_buf, VB2_BUF_STATE_DONE);
+-
+-	return;
+-
+-out_unlock:
+-	spin_unlock_irqrestore(&vfe->output_lock, flags);
++	vfe_buf_done(vfe, wm);
+ }
+ 
+ static const struct vfe_isr_ops vfe_isr_ops_170 = {
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -9,6 +9,7 @@
+  */
+ #include <linux/clk.h>
+ #include <linux/completion.h>
++#include <linux/ctype.h>
+ #include <linux/interrupt.h>
+ #include <linux/iommu.h>
+ #include <linux/mutex.h>
+@@ -346,6 +347,7 @@
+ 	case CAMSS_6350:
+ 	case CAMSS_7280:
+ 	case CAMSS_8x96:
++	case CAMSS_8180X:
+ 	case CAMSS_8250:
+ 	case CAMSS_8280XP:
+ 	case CAMSS_8300:
+@@ -447,9 +449,11 @@
+  * @vfe: VFE Device
+  * @wm: Write master id
+  */
++#define VFE_DUMMY_BUF ((struct camss_buffer *)1UL)
++
+ void vfe_buf_done(struct vfe_device *vfe, int wm)
+ {
+-	struct vfe_line *line = &vfe->line[vfe->wm_output_map[wm]];
++	struct vfe_line *line;
+ 	const struct vfe_hw_ops *ops = vfe->res->hw_ops;
+ 	struct camss_buffer *ready_buf;
+ 	struct vfe_output *output;
+@@ -457,44 +461,64 @@
+ 	u32 index;
+ 	u64 ts = ktime_get_ns();
+ 
++	if (wm < 0 || wm >= MSM_VFE_IMAGE_MASTERS_NUM)
++		return;
++
+ 	spin_lock_irqsave(&vfe->output_lock, flags);
+ 
+-	if (vfe->wm_output_map[wm] == VFE_LINE_NONE) {
++	if (vfe->wm_output_map[wm] == VFE_LINE_NONE ||
++	    vfe->wm_output_map[wm] >= vfe->res->line_num) {
+ 		dev_err_ratelimited(vfe->camss->dev,
+ 				    "Received wm done for unmapped index\n");
+ 		goto out_unlock;
+ 	}
+-	output = &vfe->line[vfe->wm_output_map[wm]].output;
++	line = &vfe->line[vfe->wm_output_map[wm]];
++	output = &line->output;
+ 
+ 	ready_buf = output->buf[0];
+-	if (!ready_buf) {
+-		dev_err_ratelimited(vfe->camss->dev,
+-				    "Missing ready buf %d!\n", output->state);
++	if (!ready_buf)
+ 		goto out_unlock;
+-	}
+ 
+-	ready_buf->vb.vb2_buf.timestamp = ts;
+-	ready_buf->vb.sequence = output->sequence++;
++	if (ready_buf != VFE_DUMMY_BUF) {
++		ready_buf->vb.vb2_buf.timestamp = ts;
++		ready_buf->vb.sequence = output->sequence++;
++	}
+ 
++	/*
++	 * Titan 17x VFE_BUS_WM_IMAGE_ADDR is a 2-deep hardware FIFO:
++	 * buf[0] just completed; buf[1] is now active in hardware for the next
++	 * frame, so shift buf[1] -> buf[0] and push the next pending buffer
++	 * into FIFO slot 1. Only fall back to VFE_DUMMY_BUF on total underrun.
++	 */
+ 	index = 0;
+ 	output->buf[0] = output->buf[1];
++	output->buf[1] = NULL;
+ 	if (output->buf[0])
+ 		index = 1;
+ 
+ 	output->buf[index] = vfe_buf_get_pending(output);
+ 
+ 	if (output->buf[index]) {
++		output->gen2.active_num = index + 1;
+ 		ops->vfe_wm_update(vfe, output->wm_idx[0],
+ 				   output->buf[index]->addr[0],
+ 				   line);
+ 		ops->reg_update(vfe, line->id);
++	} else if (!output->buf[0] && vfe->camss->dummy_buf_iova) {
++		output->buf[0] = VFE_DUMMY_BUF;
++		output->gen2.active_num = 1;
++		ops->vfe_wm_update(vfe, output->wm_idx[0],
++				   vfe->camss->dummy_buf_iova,
++				   line);
++		ops->reg_update(vfe, line->id);
+ 	} else {
+-		output->gen2.active_num--;
++		output->gen2.active_num = output->buf[0] ? 1 : 0;
+ 	}
+ 
+ 	spin_unlock_irqrestore(&vfe->output_lock, flags);
+ 
+-	vb2_buffer_done(&ready_buf->vb.vb2_buf, VB2_BUF_STATE_DONE);
++	if (ready_buf != VFE_DUMMY_BUF)
++		vb2_buffer_done(&ready_buf->vb.vb2_buf, VB2_BUF_STATE_DONE);
+ 
+ 	return;
+ 
+@@ -545,6 +569,9 @@
+ 
+ 	ops->vfe_wm_start(vfe, output->wm_idx[0], line);
+ 
++	/* Fill the 2-deep hardware FIFO with real buffers (buf[0] -> active, buf[1] -> next) */
++	output->buf[0] = NULL;
++	output->buf[1] = NULL;
+ 	for (i = 0; i < CAMSS_INIT_BUF_COUNT; i++) {
+ 		output->buf[i] = vfe_buf_get_pending(output);
+ 		if (!output->buf[i])
+@@ -555,6 +582,14 @@
+ 		ops->reg_update(vfe, line->id);
+ 	}
+ 
++	if (output->gen2.active_num == 0 && vfe->camss->dummy_buf_iova) {
++		output->buf[0] = VFE_DUMMY_BUF;
++		output->gen2.active_num = 1;
++		ops->vfe_wm_update(vfe, output->wm_idx[0],
++				   vfe->camss->dummy_buf_iova, line);
++		ops->reg_update(vfe, line->id);
++	}
++
+ 	spin_unlock_irqrestore(&vfe->output_lock, flags);
+ 
+ 	return 0;
+@@ -778,7 +813,7 @@
+  * @output: VFE output
+  * @state: vb2 buffer state
+  */
+-static void vfe_buf_flush_pending(struct vfe_output *output,
++static void __maybe_unused vfe_buf_flush_pending(struct vfe_output *output,
+ 				  enum vb2_buffer_state state)
+ {
+ 	struct camss_buffer *buf;
+@@ -839,8 +874,11 @@
+ 
+ 	mutex_lock(&vfe->stream_lock);
+ 
+-	if (--vfe->stream_count == 0)
++	if (--vfe->stream_count == 0) {
++		if (vfe->res->hw_ops->vfe_halt)
++			vfe->res->hw_ops->vfe_halt(vfe);
+ 		ret = vfe_reset(vfe);
++	}
+ 
+ 	mutex_unlock(&vfe->stream_lock);
+ 
+@@ -914,6 +952,9 @@
+ 	return (!strcmp(clock->name, vfe_name) ||
+ 		!strcmp(clock->name, vfe_lite_name) ||
+ 		!strcmp(clock->name, "vfe_lite") ||
++		(vfe->res->is_lite &&
++		 !strncmp(clock->name, "vfe_lite", 8) &&
++		 isdigit((unsigned char)clock->name[8])) ||
+ 		!strcmp(clock->name, "camnoc_axi") ||
+ 		!strcmp(clock->name, "camnoc_rt_axi"));
+ }
+@@ -1179,27 +1220,51 @@
+ 	struct vfe_line *line = container_of(vid, struct vfe_line, video_out);
+ 	struct vfe_device *vfe = to_vfe(line);
+ 	struct vfe_output *output;
++	struct camss_buffer *buf, *t;
++	struct camss_buffer *b0 = NULL, *b1 = NULL, *blast = NULL;
++	struct list_head local_pending;
+ 	unsigned long flags;
+ 
+ 	output = &line->output;
++	INIT_LIST_HEAD(&local_pending);
+ 
+ 	spin_lock_irqsave(&vfe->output_lock, flags);
+ 
+-	vfe_buf_flush_pending(output, state);
++	list_splice_init(&output->pending_bufs, &local_pending);
+ 
+-	if (output->buf[0])
+-		vb2_buffer_done(&output->buf[0]->vb.vb2_buf, state);
++	if (output->buf[0]) {
++		b0 = output->buf[0];
++		output->buf[0] = NULL;
++	}
+ 
+-	if (output->buf[1])
+-		vb2_buffer_done(&output->buf[1]->vb.vb2_buf, state);
++	if (output->buf[1]) {
++		b1 = output->buf[1];
++		output->buf[1] = NULL;
++	}
+ 
+ 	if (output->last_buffer) {
+-		vb2_buffer_done(&output->last_buffer->vb.vb2_buf, state);
++		blast = output->last_buffer;
+ 		output->last_buffer = NULL;
+ 	}
+ 
++	output->gen2.active_num = 0;
++
+ 	spin_unlock_irqrestore(&vfe->output_lock, flags);
+ 
++	list_for_each_entry_safe(buf, t, &local_pending, queue) {
++		vb2_buffer_done(&buf->vb.vb2_buf, state);
++		list_del(&buf->queue);
++	}
++
++	if (b0 && b0 != VFE_DUMMY_BUF)
++		vb2_buffer_done(&b0->vb.vb2_buf, state);
++
++	if (b1 && b1 != VFE_DUMMY_BUF)
++		vb2_buffer_done(&b1->vb.vb2_buf, state);
++
++	if (blast && blast != VFE_DUMMY_BUF)
++		vb2_buffer_done(&blast->vb.vb2_buf, state);
++
+ 	return 0;
+ }
+ 
+@@ -2002,6 +2067,7 @@
+ 	case CAMSS_6150:
+ 	case CAMSS_6350:
+ 	case CAMSS_7280:
++	case CAMSS_8180X:
+ 	case CAMSS_8250:
+ 	case CAMSS_8280XP:
+ 	case CAMSS_8300:
+@@ -2167,9 +2233,6 @@
+ {
+ 	int i;
+ 
+-	mutex_destroy(&vfe->power_lock);
+-	mutex_destroy(&vfe->stream_lock);
+-
+ 	for (i = 0; i < vfe->res->line_num; i++) {
+ 		struct v4l2_subdev *sd = &vfe->line[i].subdev;
+ 		struct camss_video *video_out = &vfe->line[i].video_out;
+@@ -2178,6 +2241,9 @@
+ 		v4l2_device_unregister_subdev(sd);
+ 		media_entity_cleanup(&sd->entity);
+ 	}
++
++	mutex_destroy(&vfe->power_lock);
++	mutex_destroy(&vfe->stream_lock);
+ }
+ 
+ bool vfe_is_lite(struct vfe_device *vfe)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-video.c b/drivers/media/platform/qcom/camss/camss-video.c
+--- a/drivers/media/platform/qcom/camss/camss-video.c
++++ b/drivers/media/platform/qcom/camss/camss-video.c
+@@ -72,6 +72,10 @@
+ {
+ 	struct media_pad *remote;
+ 
++	if (!video->vdev.entity.graph_obj.mdev ||
++	    !video->vdev.entity.links.next)
++		return NULL;
++
+ 	remote = media_pad_remote_pad_first(&video->pad);
+ 
+ 	if (!remote || !is_media_entity_v4l2_subdev(remote->entity))
+@@ -249,6 +253,38 @@
+ 	return ret;
+ }
+ 
++static void video_stop_subdevs_until(struct camss_video *video,
++				     struct media_entity *stop_entity)
++{
++	struct video_device *vdev = &video->vdev;
++	struct media_entity *entity;
++	struct media_pad *pad;
++	struct v4l2_subdev *subdev;
++	int ret;
++
++	entity = &vdev->entity;
++	while (1) {
++		pad = &entity->pads[0];
++		if (!(pad->flags & MEDIA_PAD_FL_SINK))
++			break;
++
++		pad = media_pad_remote_pad_first(pad);
++		if (!pad || !is_media_entity_v4l2_subdev(pad->entity))
++			break;
++
++		entity = pad->entity;
++		if (entity == stop_entity)
++			break;
++
++		subdev = media_entity_to_v4l2_subdev(entity);
++		ret = v4l2_subdev_call(subdev, video, s_stream, 0);
++		if (ret && ret != -ENOIOCTLCMD)
++			dev_err(video->camss->dev,
++				"Video pipeline stop failed on %s: %d\n",
++				subdev->name, ret);
++	}
++}
++
+ static int video_start_streaming(struct vb2_queue *q, unsigned int count)
+ {
+ 	struct camss_video *video = vb2_get_drv_priv(q);
+@@ -282,8 +318,10 @@
+ 		subdev = media_entity_to_v4l2_subdev(entity);
+ 
+ 		ret = v4l2_subdev_call(subdev, video, s_stream, 1);
+-		if (ret < 0 && ret != -ENOIOCTLCMD)
++		if (ret < 0 && ret != -ENOIOCTLCMD) {
++			video_stop_subdevs_until(video, entity);
+ 			goto error;
++		}
+ 	}
+ 
+ 	return 0;
+@@ -301,31 +339,8 @@
+ {
+ 	struct camss_video *video = vb2_get_drv_priv(q);
+ 	struct video_device *vdev = &video->vdev;
+-	struct media_entity *entity;
+-	struct media_pad *pad;
+-	struct v4l2_subdev *subdev;
+-	int ret;
+-
+-	entity = &vdev->entity;
+-	while (1) {
+-		pad = &entity->pads[0];
+-		if (!(pad->flags & MEDIA_PAD_FL_SINK))
+-			break;
+-
+-		pad = media_pad_remote_pad_first(pad);
+-		if (!pad || !is_media_entity_v4l2_subdev(pad->entity))
+-			break;
+ 
+-		entity = pad->entity;
+-		subdev = media_entity_to_v4l2_subdev(entity);
+-
+-		ret = v4l2_subdev_call(subdev, video, s_stream, 0);
+-
+-		if (ret) {
+-			dev_err(video->camss->dev, "Video pipeline stop failed: %d\n", ret);
+-			return;
+-		}
+-	}
++	video_stop_subdevs_until(video, NULL);
+ 
+ 	video_device_pipeline_stop(vdev);
+ 
+@@ -466,6 +481,7 @@
+ 	struct v4l2_pix_format_mplane *pix_mp;
+ 	const struct camss_format_info *fi;
+ 	struct v4l2_plane_pix_format *p;
++	struct v4l2_format sd_fmt = { 0 };
+ 	u32 bytesperline[3] = { 0 };
+ 	u32 sizeimage[3] = { 0 };
+ 	u32 width, height;
+@@ -474,6 +490,15 @@
+ 
+ 	pix_mp = &f->fmt.pix_mp;
+ 
++	if (!video->line_based && video->vdev.entity.graph_obj.mdev) {
++		sd_fmt.fmt.pix_mp.pixelformat = pix_mp->pixelformat;
++		if (video_get_subdev_format(video, &sd_fmt) == 0) {
++			pix_mp->pixelformat = sd_fmt.fmt.pix_mp.pixelformat;
++			pix_mp->width = sd_fmt.fmt.pix_mp.width;
++			pix_mp->height = sd_fmt.fmt.pix_mp.height;
++		}
++	}
++
+ 	if (video->line_based)
+ 		for (i = 0; i < pix_mp->num_planes && i < 3; i++) {
+ 			p = &pix_mp->plane_fmt[i];
+
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -5181,6 +5181,28 @@
+ 
+ 	csiphy->cfg.csi2 = &csd->interface.csi2;
+ 	subdev->host_priv = csiphy;
++	{
++		struct media_entity *input = &csiphy->subdev.entity;
++		struct media_entity *sensor = &subdev->entity;
++		unsigned int i;
++		int ret;
++
++		for (i = 0; i < sensor->num_pads; i++) {
++			if (sensor->pads[i].flags & MEDIA_PAD_FL_SOURCE)
++				break;
++		}
++		if (i < sensor->num_pads &&
++		    !media_entity_find_link(&sensor->pads[i], &input->pads[MSM_CSIPHY_PAD_SINK])) {
++			ret = media_create_pad_link(sensor, i, input,
++						    MSM_CSIPHY_PAD_SINK,
++						    MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED);
++			if (ret < 0)
++				camss_link_err(camss, sensor->name, input->name, ret);
++		}
++		ret = v4l2_device_register_subdev_nodes(&camss->v4l2_dev);
++		if (ret < 0)
++			dev_warn(camss->dev, "failed to register subdev nodes: %d\n", ret);
++	}
+ 
+ 	return 0;
+ }
+@@ -5213,6 +5235,8 @@
+ 			return -EINVAL;
+ 		}
+ 
++		if (media_entity_find_link(&sensor->pads[i], &input->pads[MSM_CSIPHY_PAD_SINK]))
++			continue;
+ 		ret = media_create_pad_link(sensor, i, input,
+ 					    MSM_CSIPHY_PAD_SINK,
+ 					    MEDIA_LNK_FL_IMMUTABLE | MEDIA_LNK_FL_ENABLED);
+@@ -5351,6 +5373,33 @@
+ 	dev_pm_domain_detach(camss->genpd, true);
+ }
+ 
++void camss_set_privacy_led(struct camss *camss, u8 csiphy_id, bool on)
++{
++	mutex_lock(&camss->privacy_led_lock);
++
++	if (csiphy_id == 0 || csiphy_id == 3) {
++		if (on)
++			camss->front_led_refcnt++;
++		else if (camss->front_led_refcnt > 0)
++			camss->front_led_refcnt--;
++
++		if (camss->privacy_led_front)
++			gpiod_set_value_cansleep(camss->privacy_led_front,
++						 camss->front_led_refcnt > 0 ? 1 : 0);
++	} else if (csiphy_id == 2) {
++		if (on)
++			camss->rear_led_refcnt++;
++		else if (camss->rear_led_refcnt > 0)
++			camss->rear_led_refcnt--;
++
++		if (camss->privacy_led_rear)
++			gpiod_set_value_cansleep(camss->privacy_led_rear,
++						 camss->rear_led_refcnt > 0 ? 1 : 0);
++	}
++
++	mutex_unlock(&camss->privacy_led_lock);
++}
++
+ /*
+  * camss_probe - Probe CAMSS platform device
+  * @pdev: Pointer to CAMSS platform device
+@@ -5372,6 +5421,23 @@
+ 	atomic_set(&camss->ref_count, 0);
+ 	camss->dev = dev;
+ 	platform_set_drvdata(pdev, camss);
++	mutex_init(&camss->privacy_led_lock);
++
++	camss->privacy_led_front =
++		devm_gpiod_get_optional(dev, "privacy-led-front", GPIOD_OUT_LOW);
++	if (IS_ERR(camss->privacy_led_front)) {
++		dev_warn(dev, "Failed to get front privacy LED GPIO: %ld\n",
++			 PTR_ERR(camss->privacy_led_front));
++		camss->privacy_led_front = NULL;
++	}
++
++	camss->privacy_led_rear =
++		devm_gpiod_get_optional(dev, "privacy-led-rear", GPIOD_OUT_LOW);
++	if (IS_ERR(camss->privacy_led_rear)) {
++		dev_warn(dev, "Failed to get rear privacy LED GPIO: %ld\n",
++			 PTR_ERR(camss->privacy_led_rear));
++		camss->privacy_led_rear = NULL;
++	}
+ 
+ 	camss->csiphy = devm_kcalloc(dev, camss->res->csiphy_num,
+ 				     sizeof(*camss->csiphy), GFP_KERNEL);
+@@ -5465,6 +5531,21 @@
+ 		goto err_media_device_unregister;
+ 	}
+ 
++	camss->dummy_buf_size = 18 * 1024 * 1024;
++	camss->dummy_buf = dma_alloc_coherent(camss->dev, camss->dummy_buf_size,
++					      &camss->dummy_buf_iova,
++					      GFP_KERNEL | __GFP_NOWARN);
++	if (!camss->dummy_buf) {
++		camss->dummy_buf_size = 4 * 1024 * 1024;
++		camss->dummy_buf = dma_alloc_coherent(camss->dev, camss->dummy_buf_size,
++						      &camss->dummy_buf_iova,
++						      GFP_KERNEL | __GFP_NOWARN);
++	}
++	if (!camss->dummy_buf) {
++		camss->dummy_buf_size = 0;
++		camss->dummy_buf_iova = 0;
++	}
++
+ 	return 0;
+ 
+ err_media_device_unregister:
+@@ -5485,6 +5566,16 @@
+ 
+ void camss_delete(struct camss *camss)
+ {
++	if (camss->dummy_buf) {
++		dma_free_coherent(camss->dev,
++				  camss->dummy_buf_size,
++				  camss->dummy_buf,
++				  camss->dummy_buf_iova);
++		camss->dummy_buf = NULL;
++		camss->dummy_buf_iova = 0;
++		camss->dummy_buf_size = 0;
++	}
++
+ 	v4l2_device_unregister(&camss->v4l2_dev);
+ 	media_device_unregister(&camss->media_dev);
+ 	media_device_cleanup(&camss->media_dev);
+@@ -5502,6 +5593,11 @@
+ {
+ 	struct camss *camss = platform_get_drvdata(pdev);
+ 
++	if (camss->privacy_led_front)
++		gpiod_set_value_cansleep(camss->privacy_led_front, 0);
++	if (camss->privacy_led_rear)
++		gpiod_set_value_cansleep(camss->privacy_led_rear, 0);
++
+ 	v4l2_async_nf_unregister(&camss->notifier);
+ 	v4l2_async_nf_cleanup(&camss->notifier);
+ 	camss_unregister_entities(camss);
+@@ -5744,7 +5840,230 @@
+ 	.vfe_num = ARRAY_SIZE(vfe_res_x1e80100),
+ };
+ 
++/*
++ * SC8180X / Titan 175 CAMSS resources: 4 CSIPHYs, 2 full IFE/CSID pairs
++ * (vfe0/csid0, vfe1/csid1) and 2 IFE-Lite/CSID-Lite pairs (vfe_lite0/csid_lite0,
++ * vfe_lite1/csid_lite1). Rates match SC8180X CAMCC frequency tables.
++ */
++static const struct camss_subdev_resources csiphy_res_sc8180x[] = {
++	{
++		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
++			   "csiphy0", "csiphy0_timer" },
++		.clock_rate = { { 0 }, { 80000000 }, { 0 },
++				{ 400000000 }, { 300000000 } },
++		.reg = { "csiphy0" },
++		.interrupt = { "csiphy0" },
++		.csiphy = {
++			.id = 0,
++			.hw_ops = &csiphy_ops_3ph_1_0,
++			.formats = &csiphy_formats_sdm845,
++		},
++	},
++	{
++		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
++			   "csiphy1", "csiphy1_timer" },
++		.clock_rate = { { 0 }, { 80000000 }, { 0 },
++				{ 400000000 }, { 300000000 } },
++		.reg = { "csiphy1" },
++		.interrupt = { "csiphy1" },
++		.csiphy = {
++			.id = 1,
++			.hw_ops = &csiphy_ops_3ph_1_0,
++			.formats = &csiphy_formats_sdm845,
++		},
++	},
++	{
++		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
++			   "csiphy2", "csiphy2_timer" },
++		.clock_rate = { { 0 }, { 80000000 }, { 0 },
++				{ 400000000 }, { 300000000 } },
++		.reg = { "csiphy2" },
++		.interrupt = { "csiphy2" },
++		.csiphy = {
++			.id = 2,
++			.hw_ops = &csiphy_ops_3ph_1_0,
++			.formats = &csiphy_formats_sdm845,
++		},
++	},
++	{
++		.clock = { "camnoc_axi", "slow_ahb_src", "cpas_ahb",
++			   "csiphy3", "csiphy3_timer" },
++		.clock_rate = { { 0 }, { 80000000 }, { 0 },
++				{ 400000000 }, { 300000000 } },
++		.reg = { "csiphy3" },
++		.interrupt = { "csiphy3" },
++		.csiphy = {
++			.id = 3,
++			.hw_ops = &csiphy_ops_3ph_1_0,
++			.formats = &csiphy_formats_sdm845,
++		},
++	},
++};
++
++static const struct camss_subdev_resources csid_res_sc8180x[] = {
++	/* CSID0 */
++	{
++		.clock = { "vfe0_cphy_rx", "vfe0_csid", "vfe0", "vfe0_axi" },
++		.clock_rate = { { 400000000 },
++				{ 400000000, 480000000, 600000000 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "csid0" },
++		.interrupt = { "csid0" },
++		.csid = {
++			.hw_ops = &csid_ops_gen2,
++			.parent_dev_ops = &vfe_parent_dev_ops,
++			.formats = &csid_formats_gen2,
++		},
++	},
++	/* CSID1 */
++	{
++		.clock = { "vfe1_cphy_rx", "vfe1_csid", "vfe1", "vfe1_axi" },
++		.clock_rate = { { 400000000 },
++				{ 400000000, 480000000, 600000000 },
++				{ 0 },
++				{ 0 } },
++		.reg = { "csid1" },
++		.interrupt = { "csid1" },
++		.csid = {
++			.hw_ops = &csid_ops_gen2,
++			.parent_dev_ops = &vfe_parent_dev_ops,
++			.formats = &csid_formats_gen2,
++		},
++	},
++	/* CSID_LITE0 */
++	{
++		.clock = { "vfe_lite0_cphy_rx", "vfe_lite0_csid", "vfe_lite0" },
++		.clock_rate = { { 400000000 },
++				{ 400000000, 480000000, 600000000 },
++				{ 0 } },
++		.reg = { "csid_lite0" },
++		.interrupt = { "csid_lite0" },
++		.csid = {
++			.is_lite = true,
++			.hw_ops = &csid_ops_gen2,
++			.parent_dev_ops = &vfe_parent_dev_ops,
++			.formats = &csid_formats_gen2,
++		},
++	},
++	/* CSID_LITE1 */
++	{
++		.clock = { "vfe_lite1_cphy_rx", "vfe_lite1_csid", "vfe_lite1" },
++		.clock_rate = { { 400000000 },
++				{ 400000000, 480000000, 600000000 },
++				{ 0 } },
++		.reg = { "csid_lite1" },
++		.interrupt = { "csid_lite1" },
++		.csid = {
++			.is_lite = true,
++			.hw_ops = &csid_ops_gen2,
++			.parent_dev_ops = &vfe_parent_dev_ops,
++			.formats = &csid_formats_gen2,
++		},
++	},
++};
++
++static const struct camss_subdev_resources vfe_res_sc8180x[] = {
++	/* VFE0 */
++	{
++		.clock = { "gcc_axi_hf", "gcc_axi_sf", "camnoc_axi",
++			   "camnoc_dcd_xo", "cpas_ahb", "slow_ahb_src",
++			   "vfe0", "vfe0_axi", "vfe0_dsp" },
++		.clock_rate = { { 0 }, { 0 }, { 320000000, 400000000, 480000000 },
++				{ 0 }, { 0 }, { 80000000 },
++				{ 400000000, 558000000, 637000000, 760000000 },
++				{ 0 }, { 0 } },
++		.reg = { "vfe0" },
++		.interrupt = { "vfe0" },
++		.vfe = {
++			.line_num = 3,
++			.has_pd = true,
++			.pd_name = "ife0",
++			.hw_ops = &vfe_ops_170,
++			.formats_rdi = &vfe_formats_rdi_845,
++			.formats_pix = &vfe_formats_pix_845,
++		},
++	},
++	/* VFE1 */
++	{
++		.clock = { "gcc_axi_hf", "gcc_axi_sf", "camnoc_axi",
++			   "camnoc_dcd_xo", "cpas_ahb", "slow_ahb_src",
++			   "vfe1", "vfe1_axi", "vfe1_dsp" },
++		.clock_rate = { { 0 }, { 0 }, { 320000000, 400000000, 480000000 },
++				{ 0 }, { 0 }, { 80000000 },
++				{ 400000000, 558000000, 637000000, 760000000 },
++				{ 0 }, { 0 } },
++		.reg = { "vfe1" },
++		.interrupt = { "vfe1" },
++		.vfe = {
++			.line_num = 3,
++			.has_pd = true,
++			.pd_name = "ife1",
++			.hw_ops = &vfe_ops_170,
++			.formats_rdi = &vfe_formats_rdi_845,
++			.formats_pix = &vfe_formats_pix_845,
++		},
++	},
++	/* VFE_LITE0 */
++	{
++		.clock = { "gcc_axi_hf", "gcc_axi_sf", "camnoc_axi",
++			   "camnoc_dcd_xo", "cpas_ahb", "slow_ahb_src",
++			   "vfe_lite0" },
++		.clock_rate = { { 0 }, { 0 }, { 320000000, 400000000, 480000000 },
++				{ 0 }, { 0 }, { 80000000 },
++				{ 320000000, 400000000, 480000000, 600000000 } },
++		.reg = { "vfe_lite0" },
++		.interrupt = { "vfe_lite0" },
++		.vfe = {
++			.is_lite = true,
++			.line_num = 4,
++			.hw_ops = &vfe_ops_170,
++			.formats_rdi = &vfe_formats_rdi_845,
++			.formats_pix = &vfe_formats_pix_845,
++		},
++	},
++	/* VFE_LITE1 */
++	{
++		.clock = { "gcc_axi_hf", "gcc_axi_sf", "camnoc_axi",
++			   "camnoc_dcd_xo", "cpas_ahb", "slow_ahb_src",
++			   "vfe_lite1" },
++		.clock_rate = { { 0 }, { 0 }, { 320000000, 400000000, 480000000 },
++				{ 0 }, { 0 }, { 80000000 },
++				{ 320000000, 400000000, 480000000, 600000000 } },
++		.reg = { "vfe_lite1" },
++		.interrupt = { "vfe_lite1" },
++		.vfe = {
++			.is_lite = true,
++			.line_num = 4,
++			.hw_ops = &vfe_ops_170,
++			.formats_rdi = &vfe_formats_rdi_845,
++			.formats_pix = &vfe_formats_pix_845,
++		},
++	},
++};
++
++static const struct resources_icc icc_res_sc8180x[] = {
++	{ .name = "ahb", .icc_bw_tbl = { .avg = 38400, .peak = 76800 } },
++	{ .name = "hf_0", .icc_bw_tbl = { .avg = 2097152, .peak = 2097152 } },
++	{ .name = "sf_0", .icc_bw_tbl = { .avg = 2097152, .peak = 2097152 } },
++	{ .name = "hf_1", .icc_bw_tbl = { .avg = 2097152, .peak = 2097152 } },
++};
++
++static const struct camss_resources sc8180x_resources = {
++	.version = CAMSS_8180X,
++	.pd_name = "top",
++	.csiphy_res = csiphy_res_sc8180x,
++	.csid_res = csid_res_sc8180x,
++	.vfe_res = vfe_res_sc8180x,
++	.icc_res = icc_res_sc8180x,
++	.icc_path_num = ARRAY_SIZE(icc_res_sc8180x),
++	.csiphy_num = ARRAY_SIZE(csiphy_res_sc8180x),
++	.csid_num = ARRAY_SIZE(csid_res_sc8180x),
++	.vfe_num = ARRAY_SIZE(vfe_res_sc8180x),
++};
++
+ static const struct of_device_id camss_dt_match[] = {
++	{ .compatible = "qcom,sc8180x-camss", .data = &sc8180x_resources },
+ 	{ .compatible = "qcom,msm8916-camss", .data = &msm8916_resources },
+ 	{ .compatible = "qcom,msm8939-camss", .data = &msm8939_resources },
+ 	{ .compatible = "qcom,msm8953-camss", .data = &msm8953_resources },
+
+diff --git a/drivers/media/platform/qcom/camss/camss.h b/drivers/media/platform/qcom/camss/camss.h
+--- a/drivers/media/platform/qcom/camss/camss.h
++++ b/drivers/media/platform/qcom/camss/camss.h
+@@ -11,6 +11,9 @@
+ #define QC_MSM_CAMSS_H
+ 
+ #include <linux/device.h>
++#include <linux/dma-mapping.h>
++#include <linux/gpio/consumer.h>
++#include <linux/mutex.h>
+ #include <linux/types.h>
+ #include <media/v4l2-async.h>
+ #include <media/v4l2-device.h>
+@@ -89,6 +92,7 @@
+ 	CAMSS_8x39,
+ 	CAMSS_8x53,
+ 	CAMSS_8x96,
++	CAMSS_8180X,
+ 	CAMSS_8250,
+ 	CAMSS_8280XP,
+ 	CAMSS_8300,
+@@ -138,6 +142,14 @@
+ 	struct device_link *genpd_link;
+ 	struct icc_path *icc_path[ICC_SM8250_COUNT];
+ 	const struct camss_resources *res;
++	void *dummy_buf;
++	dma_addr_t dummy_buf_iova;
++	size_t dummy_buf_size;
++	struct gpio_desc *privacy_led_front;
++	struct gpio_desc *privacy_led_rear;
++	struct mutex privacy_led_lock;
++	int front_led_refcnt;
++	int rear_led_refcnt;
+ };
+ 
+ struct camss_camera_interface {
+@@ -179,5 +191,6 @@
+ void camss_buf_done(struct camss *camss, int hw_id, int port_id);
+ void camss_reg_update(struct camss *camss, int hw_id,
+ 		      int port_id, bool is_clear);
++void camss_set_privacy_led(struct camss *camss, u8 csiphy_id, bool on);
+ 
+ #endif /* QC_MSM_CAMSS_H */
+-- 
+2.56.1
