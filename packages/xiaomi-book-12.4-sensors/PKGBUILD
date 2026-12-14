@@ -50,7 +50,7 @@
 pkgname=xiaomi-book-12.4-sensors
 pkgver=0.5.0                        # the hexagonrpc release we build
 _registryver=1                      # separate counter for the registry tarball
-pkgrel=3                            # 3: drop the bundled provenance note
+pkgrel=4                            # 4: wait for SSC on QRTR + retry iio-sensor-proxy on boot race
 pkgdesc="Xiaomi Book S 12.4 (sc8180x): SLPI sensor stack (hexagonrpcd + SSC registry)"
 arch=('aarch64')
 url="https://github.com/linux-msm/hexagonrpc"
@@ -67,9 +67,11 @@ source=("hexagonrpc-$pkgver.tar.gz::https://github.com/linux-msm/hexagonrpc/arch
         '91-fastrpc-sensors.rules'
         '92-fastrpc-accel-matrix.rules'
         'fastrpc-sysusers.conf'
-        '50-hexagonrpcd-suspend.sh')
+        '50-hexagonrpcd-suspend.sh'
+        'iio-sensor-proxy-wait-ssc.conf')
 sha256sums=('2173985932ab68d8ac593f9954357123bdbbbe9ba5f1b17a098d9cbcec22c5d5'
             '4e0f3df4c6f1b4842e59ce1a0d484dc375b3546460eacc30ed8cbe839b70102e'
+            'SKIP'
             'SKIP'
             'SKIP'
             'SKIP'
@@ -104,6 +106,8 @@ package() {
         "$pkgdir/usr/lib/systemd/system/hexagonrpcd-sdsp.service"
     install -Dm644 "$srcdir/hexagonrpcd-sdsp.path" \
         "$pkgdir/usr/lib/systemd/system/hexagonrpcd-sdsp.path"
+    install -Dm644 "$srcdir/iio-sensor-proxy-wait-ssc.conf" \
+        "$pkgdir/usr/lib/systemd/system/iio-sensor-proxy.service.d/wait-ssc.conf"
 
     # FastRPC device node permissions, the SSC sensor types for
     # iio-sensor-proxy, and the accelerometer mount matrix.

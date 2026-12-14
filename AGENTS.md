@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 68 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，其余按序重编号为 `0001..0057`，并新增 `0058..0068`），
+* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 70 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，其余按序重编号为 `0001..0057`，并新增 `0058..0070`），
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -170,6 +170,7 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0059–0062 (7.3.8) | 前后双摄全链路支持（参考 `googlebookos_surface_pro_x` 与 `kanco107/googlebookos-xiaomi-book-s-12.4`）：`0059` 移植 SC8180X `qcom-camss`（含 1-cycle D-PHY 接收延迟、VFE-lite FIFO 与 halt/reset 修复、单传感器立即注册 subdev）；`0060` 在 `qcom_spmi-regulator` 暴露 PMIC A 摄像头 LDO（L1A/L2A/L10A/L14A/L17A）；`0061` 加入前置 5MP `gc5035` 与后置 13MP `s5k3l6`（含 `GT9769T` VCM）驱动；`0062` 在板级 DTS 描述 `cci0`、`isp@acb3000`、摄像头 LDO 与双摄节点。 |
 | 0063–0064 (7.3.8) | EL2 Wi-Fi 与 MPSS 内核侧支持（参考 `kanco107/googlebookos-xiaomi-book-s-12.4`）：`0063` 为 `rmtfs_mem` 增加 `qcom,el2-preassigned` 属性以跳过 EL2 下不可用的 `qcom_scm_assign_mem()`；`0064` 在 `sc8180x-el2.dtso` 为 `&remoteproc_mpss` 加 `qcom,broken-reset`/`qcom,needs-tzmem`、为 `&rmtfs_mem` 加 `qcom,el2-preassigned`、为 `&wifi` 加 `qcom,msa-fixed-perm`（需搭配支持 MPSS RPMh 投票与 `rmtfs_mem` 预授权的 `qebspil`）。 |
 | 0065–0068 (7.3.8) | EL2 全功能对齐补丁：`0065` 在 `remoteproc_sysfs.c` 中对带 `qcom,broken-reset` 的 `RPROC_ATTACHED` 节点暴露真实 DT `firmware-name`（解决 `pd-mapper`/`tqftpserv` 找不到 `wlanmdsp.mbn` 导致 EL2 Wi-Fi 起不来）；`0066` 在 `qcom_q6v5_pas.c` 中遇到 EL2 下 SMP2P 返回 `-ENODEV` 时仍 attach 到 `qebspil` 预启动的 ADSP/CDSP/SLPI（恢复声音与传感器）；`0067` 在 `sc8180x-el2.dtso` 重新放开 `pmic-glink` 与 `mdss_dp0`（恢复电池电量与 Type-C DP）；`0068` 在 `sc8180x-el2.dtso` 启用 `videocc`/`venus`/`venus_sec_non_pixel`（`qcom,secure-vmid = <0>` 跳过 EL1 SCM 页表共享）并新增 `venus-firmware`（SID `0x2342`），配合 `iris-vaapi-sc8180` 的 EL2 no-TZ 启动实现 EL2 零拷贝 VA-API 硬件编解码。 |
+| 0069–0070 (7.3.8) | 摄像头对焦与切换稳定性修复：`0069` 在 `camss-vfe.c` 的 `vfe_buf_done()` 采样 `SGRBG10P` 中央 16 页计算归一化 Tenengrad 清晰度并喂给 `a51_s5k3l6_af_feed()` 驱动 `GT9769T` 连续 CDAF（按 `sgt->orig_nents` 遍历而非 IOMMU 合并后的 `sgt->nents`，修复 4208×3120 16 MB 帧下采样不到的缺陷）；`0070` 在 `s5k3l6`/`gc5035` 的寄存器读写与 VCM DAC 写入中增加短暂重试，避免前后摄共用 `cci0`/`a51_cam_l14a` 切换时单次 `master 0 queue 0 timeout` 中断 `s_stream()` 导致 `libcamera`/WirePlumber 卡死。 |
 
 ---
 

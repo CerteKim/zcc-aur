@@ -49,7 +49,7 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=19
+pkgrel=20
 pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, cover USB wakeup off, touchpad fuzz, Himax touch bind retry + resume rebind, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
@@ -82,6 +82,7 @@ source=(
     'xiaomi-touchscreen-bind.service'
     'xiaomi-touchscreen-bind.sh'
     '90-xiaomi-touchscreen-rebind.sh'
+    '90-xiaomi-camera-dmabuf.rules'
 )
 sha256sums=(
     '1aa507fc753ddd903d84ac1376af7d3942b8ecce423ebb240355f9f40fb77853'
@@ -103,6 +104,7 @@ sha256sums=(
     '8164e30715965281b149f06a4d31accfa9ae9259b741a3f59af0a01728526c39'
     '44e89bf9ddb2e7b7713a6cc8ee96dc363c9baf5d4e936ab16c539a1dc639e358'
     'a61a93118c3c71d8592d19991cf9820ceb0bcb685820e9a11ca7b01d8373c631'
+    'd05d2361886f1be55ed3109defb9a590fc0a2e53e5239ffae193306866f9d97b'
 )
 
 package() {
@@ -177,5 +179,11 @@ package() {
     # it (unbind first, so the bind is a cold power cycle again).
     install -Dm755 90-xiaomi-touchscreen-rebind.sh \
         "$pkgdir/usr/lib/systemd/system-sleep/90-xiaomi-touchscreen-rebind.sh"
+
+    # libcamera GPU Software ISP (FD680): expose /dev/dma_heap/system and
+    # /dev/udmabuf to video/uaccess while leaving the small 64 MiB CMA heaps
+    # root-only so libcamera does not OOM on 5MP/13MP buffers.
+    install -Dm644 90-xiaomi-camera-dmabuf.rules \
+        "$pkgdir/usr/lib/udev/rules.d/90-xiaomi-camera-dmabuf.rules"
 
 }

@@ -1,0 +1,8 @@
+# Expose /dev/dma_heap/system and /dev/udmabuf to the active desktop user /
+# video group for libcamera's GPU Software ISP (FD680) buffer allocation.
+#
+# Intentionally do NOT relax permissions on /dev/dma_heap/reserved or
+# /dev/dma_heap/default_cma_region: libcamera prefers CMA heaps when readable,
+# and the default 64 MiB CMA pool is too small for 5MP/13MP camera buffers.
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
+KERNEL=="udmabuf", GROUP="video", MODE="0660", TAG+="uaccess"

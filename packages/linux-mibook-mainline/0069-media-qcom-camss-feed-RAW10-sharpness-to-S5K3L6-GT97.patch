@@ -1,0 +1,119 @@
+From 43bcdb5950d946923d30f46859e0efdb48a31890 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:01:21 +0800
+Subject: [PATCH 69/70] media: qcom: camss: feed RAW10 sharpness to S5K3L6
+ GT9769T CDAF
+
+Sample 16 center-region pages of SGRBG10P frames on VFE buffer completion and feed luma-normalized Tenengrad sharpness to a51_s5k3l6_af_feed() so the rear S5K3L6 GT9769T VCM performs continuous autofocus under libcamera simple pipeline (which lacks a software AF IPA). Adapted from kanco107/googlebookos-xiaomi-book-s-12.4.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/media/platform/qcom/camss/camss-vfe.c | 84 ++++++++++++++++++-
+ 1 file changed, 83 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+index f8aff35c6de1..4e56f7d7b7db 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -25,6 +25,86 @@
+ 
+ #include "camss-vfe.h"
+ #include "camss.h"
++#include <linux/dma-mapping.h>
++#include <linux/highmem.h>
++#include <linux/math64.h>
++#include <linux/mm.h>
++#include <linux/scatterlist.h>
++#include <media/videobuf2-dma-sg.h>
++
++#if IS_ENABLED(CONFIG_VIDEO_S5K3L6)
++extern void a51_s5k3l6_af_feed(u32 sharpness, u32 luma);
++
++static void a51_vfe_sample_af(struct vfe_device *vfe, struct vfe_line *line,
++			      struct camss_buffer *buf)
++{
++	struct sg_table *sgt;
++	struct scatterlist *sg;
++	unsigned int psize, next_pos, step, pos = 0, i, pages = 0;
++	u64 sharp_sq = 0, luma_sum = 0;
++	u32 pairs = 0, avg_luma, norm_sharp;
++
++	if (line->video_out.active_fmt.fmt.pix_mp.pixelformat != V4L2_PIX_FMT_SGRBG10P)
++		return;
++	sgt = vb2_dma_sg_plane_desc(&buf->vb.vb2_buf, 0);
++	if (!sgt || !sgt->sgl || !sgt->orig_nents)
++		return;
++	psize = vb2_plane_size(&buf->vb.vb2_buf, 0);
++	next_pos = psize / 3;
++	step = max_t(unsigned int, PAGE_SIZE, (psize / 3) / 16);
++	if (sgt->nents > 1)
++		dma_sync_sg_for_cpu(vfe->camss->dev, sgt->sgl, sgt->nents,
++				    DMA_FROM_DEVICE);
++	for_each_sg(sgt->sgl, sg, sgt->orig_nents, i) {
++		while (pos + sg->length > next_pos && pages < 16) {
++			unsigned int off_in_sg = next_pos - pos;
++			unsigned int page_idx = (sg->offset + off_in_sg) >> PAGE_SHIFT;
++			unsigned int page_off = (sg->offset + off_in_sg) & ~PAGE_MASK;
++			unsigned int len = min_t(unsigned int, PAGE_SIZE - page_off,
++						 sg->length - off_in_sg);
++			const u8 *v;
++			unsigned int k;
++
++			if (sgt->nents == 1)
++				dma_sync_single_for_cpu(vfe->camss->dev,
++							sg_dma_address(sgt->sgl) + (next_pos & PAGE_MASK),
++							PAGE_SIZE, DMA_FROM_DEVICE);
++			v = kmap_local_page(pfn_to_page(page_to_pfn(sg_page(sg)) + page_idx));
++			for (k = page_off; k + 5 < page_off + len; k += 5) {
++				int d1 = abs((int)v[k + 2] - (int)v[k]);
++				int d2 = abs((int)v[k + 3] - (int)v[k + 1]);
++
++				if (d1 > 4)
++					sharp_sq += (u64)d1 * (u64)d1;
++				if (d2 > 4)
++					sharp_sq += (u64)d2 * (u64)d2;
++				luma_sum += (u32)v[k] + v[k + 1] + v[k + 2] + v[k + 3];
++				pairs += 2;
++			}
++			kunmap_local(v);
++			next_pos += step;
++			pages++;
++		}
++		if (pages >= 16)
++			break;
++		pos += sg->length;
++	}
++	if (pairs) {
++		avg_luma = (u32)div64_u64(luma_sum, (u64)pairs * 2ULL);
++		if (avg_luma < 8)
++			avg_luma = 8;
++		norm_sharp = (u32)div64_u64(sharp_sq * 100000ULL,
++					    (u64)pairs * (u64)avg_luma * (u64)avg_luma);
++		a51_s5k3l6_af_feed(norm_sharp, avg_luma);
++	}
++}
++#else
++static inline void a51_vfe_sample_af(struct vfe_device *vfe,
++				     struct vfe_line *line,
++				     struct camss_buffer *buf)
++{
++}
++#endif
+ 
+ #define MSM_VFE_NAME "msm_vfe"
+ 
+@@ -517,8 +597,10 @@ void vfe_buf_done(struct vfe_device *vfe, int wm)
+ 
+ 	spin_unlock_irqrestore(&vfe->output_lock, flags);
+ 
+-	if (ready_buf != VFE_DUMMY_BUF)
++	if (ready_buf != VFE_DUMMY_BUF) {
++		a51_vfe_sample_af(vfe, line, ready_buf);
+ 		vb2_buffer_done(&ready_buf->vb.vb2_buf, VB2_BUF_STATE_DONE);
++	}
+ 
+ 	return;
+ 
+-- 
+2.56.1
+
