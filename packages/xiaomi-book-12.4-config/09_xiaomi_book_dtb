@@ -81,6 +81,21 @@ emit_kernel_entry() {
     printf '}\n'
 }
 
+emit_el2_launcher_entry() {
+    local title="$1" kernel="$2" initrd_img="$3"
+    printf "menuentry '%s' --class arch --class gnu-linux --class os {\n" "$title"
+    cat <<EOF
+	insmod part_gpt
+	insmod fat
+	insmod chain
+EOF
+    if [ -n "$boot_uuid" ]; then
+        printf '\tsearch --no-floppy --fs-uuid --set=root %s\n' "$boot_uuid"
+    fi
+    printf "\tchainloader /el2-launcher.efi 'initrd=\\%s' %s\n" "$initrd_img" "$CMDLINE"
+    printf '}\n'
+}
+
 emit_efi_shell() {
     printf "menuentry 'EFI Shell' {\n"
     cat <<EOF
@@ -118,8 +133,13 @@ for kernel in $KERNELS; do
 
     if [ -f "$BOOT_DIR/dtb/$kernel/$DTB_EL2_REL" ] && \
        [ -f "$BOOT_DIR/slbounce.efi" ] && [ -f "$BOOT_DIR/tcblaunch.exe" ]; then
-        emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $kernel, EL2 via slbounce)" \
-            "$kernel" "$DTB_EL2_REL" "initramfs-$kernel.img"
+        if [ -f "$BOOT_DIR/el2-launcher.efi" ]; then
+            emit_el2_launcher_entry "Arch Linux (Xiaomi Book S 12.4, $kernel, EL2)" \
+                "$kernel" "initramfs-$kernel.img"
+        else
+            emit_kernel_entry "Arch Linux (Xiaomi Book S 12.4, $kernel, EL2 via slbounce)" \
+                "$kernel" "$DTB_EL2_REL" "initramfs-$kernel.img"
+        fi
     fi
 done
 

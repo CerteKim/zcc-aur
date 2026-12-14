@@ -204,7 +204,7 @@ CHG_STATE=""         # 最近一次我们做过的动作: on / off / ""
 CHG_WARNED=no
 
 run_charge_policy() {
-    local pct
+    local pct out
 
     if [[ ! -w "$ENABLED" ]]; then
         if [[ "$CHG_WARNED" == no ]]; then
@@ -215,7 +215,11 @@ run_charge_policy() {
     fi
     CHG_WARNED=no
 
-    pct=$("$BATT_SH" 2>/dev/null | tail -1)
+    # 把电量脚本的 stderr 也收进来：它失败时第一行就是原因（连不上 / 没绑定 /
+    # 找不到 0x2A19 ...）。原来直接 2>/dev/null | tail -1，所有失败都只剩一句
+    # "读不到电量"，把脚本自身的 bug 也说成"笔在睡觉"，排查时会被带偏。
+    out=$("$BATT_SH" 2>&1)
+    pct=${out%%$'\n'*}
 
     if [[ "$pct" =~ ^[0-9]+$ ]]; then
         if (( pct >= HIGH )) && [[ "$CHG_STATE" != "off" ]]; then
@@ -232,7 +236,7 @@ run_charge_policy() {
             log "笔电量 ${pct}%（区间 ${LOW}-${HIGH}%，保持 ${CHG_STATE:-默认}）"
         fi
     else
-        log "读不到电量（笔可能在睡觉/未连接/未绑定），保持现状"
+        log "读不到电量（${pct:-电量脚本无输出}），保持现状"
     fi
 }
 

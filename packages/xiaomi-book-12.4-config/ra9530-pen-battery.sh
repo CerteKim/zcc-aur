@@ -13,6 +13,10 @@
 #   * 笔的 BLE 地址是 **随机地址、会轮换** —— 所以本脚本按【名字】查找，不写死 MAC；
 #   * 笔是睡眠型设备，容易掉线：脚本会先尝试连接，连上后立刻读；
 #   * 读不到时试试让笔动一下（用它在屏幕上划、按按键）把它唤醒后重跑。
+#   * BlueZ 5.88 起 `bluetoothctl info` 在 LE 连接时会把同一属性打两遍：
+#     顶层的 `Connected: yes` 和 `LE.Connected: yes`（Paired/Bonded 同理）。
+#     所以必须按行首的**准确属性名**取值，不能用 /Connected/ 这种模糊匹配 ——
+#     否则拿到的是 "yes\nyes"，跟 "yes" 永远不相等，于是每次都误判成"未连接"。
 #
 # 用法:
 #   ./ra9530-pen-battery.sh              # 输出百分比数字
@@ -31,6 +35,12 @@ die() { echo "错误: $*" >&2; exit 1; }
 command -v bluetoothctl >/dev/null || die "缺少 bluetoothctl（bluez-utils）"
 command -v busctl      >/dev/null || die "缺少 busctl（systemd）"
 
+# 取 bluetoothctl info 里顶层的属性值。行首只允许空白，所以 `LE.Connected:`
+# 这类带前缀的变体（BlueZ 5.88 起在 LE 连接时成对出现）不会被误匹配。
+info_prop() {
+    bluetoothctl info "$1" 2>/dev/null | sed -n "s/^[[:space:]]*$2: //p" | head -n 1
+}
+
 # 1) 按名字找设备（地址会变，不能写死）
 addr=$(bluetoothctl devices 2>/dev/null | awk -v n="$NAME" 'index($0,n){print $2; exit}')
 if [[ -z "$addr" ]]; then
@@ -42,18 +52,18 @@ log "找到 $NAME -> $addr"
 path="/org/bluez/hci0/dev_${addr//:/_}"
 
 # 2) 未连接就先连
-state=$(bluetoothctl info "$addr" 2>/dev/null | awk -F': ' '/Connected/{print $2}')
+state=$(info_prop "$addr" Connected)
 if [[ "$state" != "yes" ]]; then
     log "未连接，尝试连接 ..."
     bluetoothctl --timeout 25 connect "$addr" >/dev/null 2>&1
-    state=$(bluetoothctl info "$addr" 2>/dev/null | awk -F': ' '/Connected/{print $2}')
+    state=$(info_prop "$addr" Connected)
 fi
 [[ "$state" == "yes" ]] || die "连不上（笔可能在睡觉：用它在屏幕上划一下再试；也确认手机 App 没有占着它）"
 log "已连接"
 
 # 2.4) 未绑定就先配对 —— 经验上「所有 GATT 读取都失败」的最常见原因就是
 #      设备要求加密链路，而未配对时连 harmless 的特征也不让读，甚至直接掉线。
-paired=$(bluetoothctl info "$addr" 2>/dev/null | awk -F': ' '/Bonded/{print $2}')
+paired=$(info_prop "$addr" Bonded)
 if [[ "$paired" != "yes" ]]; then
     log "尚未绑定，尝试配对（Just Works；若屏幕有提示请确认）..."
     bluetoothctl >/dev/null 2>&1 <<EOF
@@ -62,7 +72,7 @@ default-agent
 pair $addr
 trust $addr
 EOF
-    paired=$(bluetoothctl info "$addr" 2>/dev/null | awk -F': ' '/Bonded/{print $2}')
+    paired=$(info_prop "$addr" Bonded)
     log "配对后 Bonded=$paired"
     if [[ "$paired" != "yes" ]]; then
         echo "配对未成功 —— 请手动跑一次并把输出贴出来：" >&2
