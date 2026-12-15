@@ -1,0 +1,25 @@
+#!/bin/bash
+
+build() {
+    local mod
+    for mod in \
+        squashfs overlay loop \
+        vfat fat nls_cp437 nls_iso8859_1 nls_utf8 ext4 \
+        usb-storage uas sd_mod usbhid hid-generic \
+        dwc3 dwc3-qcom xhci-hcd xhci-plat-hcd \
+        phy-qcom-qmp-combo phy-qcom-snps-femto-v2; do
+        add_module "${mod}?"
+    done
+
+    add_binary blkid
+    add_binary losetup
+    add_runscript
+}
+
+help() {
+    cat <<HELPEOF
+Mounts the Xiaomi Book S 12.4 Live SquashFS rootfs (LABEL=MIBOOK_LIVE) on an
+overlayfs and loads optional user-supplied vendor firmware from the FAT32 ESP
+(LABEL=MIBOOK_EFI, /firmware/) into RAM before switch_root.
+HELPEOF
+}

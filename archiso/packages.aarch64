@@ -1,0 +1,39 @@
+# Core system
+base
+linux-mibook-mainline
+mkinitcpio
+mkinitcpio-busybox
+
+# Qualcomm SC8180X userspace daemons (from local zcc-aur repo)
+qrtr
+pd-mapper
+rmtfs
+tqftpserv
+
+# Networking & Wi-Fi
+iwd
+dhcpcd
+iproute2
+iputils
+openssh
+curl
+ca-certificates
+linux-firmware-atheros
+linux-firmware-qcom
+
+# Disk, filesystem & Arch installation tools
+arch-install-scripts
+parted
+gptfdisk
+dosfstools
+e2fsprogs
+btrfs-progs
+squashfs-tools
+rsync
+usbutils
+pciutils
+kbd
+nano
+vim
+tmux
+less

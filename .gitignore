@@ -9,6 +9,10 @@ packages/*/full.config
 # 本地仓库目录（db 与二进制包，通过 GitHub Release 分发）
 repo/
 
+# Live USB 镜像构建中间文件与输出
+archiso/work/
+archiso/out/
+
 # 编辑器/系统杂物
 *~
 *.swp

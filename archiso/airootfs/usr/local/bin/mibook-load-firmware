@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+    echo "Usage: $0 <firmware-dir-or-windows-mount>"
+    echo "Example:"
+    echo "  $0 /mnt/esp/firmware"
+    echo "  $0 /mnt/win/Windows/System32/DriverStore/FileRepository"
+    exit 1
+fi
+
+SRC="$1"
+DST="/usr/lib/firmware"
+mkdir -p "$DST/qcom/XIAOMI/BOOK124" "$DST/qcom/sc8180x"
+
+count=0
+if [[ -d "$SRC/qcom" ]]; then
+    cp -av "$SRC/qcom/." "$DST/qcom/"
+    count=$((count + $(find "$SRC/qcom" -type f | wc -l)))
+else
+    while IFS= read -r -d '' f; do
+        base="$(basename "$f")"
+        case "$base" in
+            a680_sqe.fw|a680_gmu.bin)
+                cp -fv "$f" "$DST/qcom/$base"
+                count=$((count + 1))
+                ;;
+            venus.mbn|venus-noreloc.mbn)
+                cp -fv "$f" "$DST/qcom/sc8180x/$base"
+                count=$((count + 1))
+                ;;
+            qcdxkmsuc8180.mbn|qcadsp8180.mbn|qccdsp8180.mbn|qcslpi8180.mbn|qcmpss8180_nm.mbn|qcvss8180.mbn|wlanmdsp.mbn|qdsp6m.qdb|adspr.jsn|adspua.jsn|cdspr.jsn|charger.jsn|modemr.jsn|modemuw.jsn)
+                cp -fv "$f" "$DST/qcom/XIAOMI/BOOK124/$base"
+                count=$((count + 1))
+                ;;
+        esac
+    done < <(find "$SRC" -maxdepth 4 -type f -print0 2>/dev/null)
+fi
+
+echo "Loaded $count firmware file(s) into $DST."
+echo "Reloading Qualcomm remoteproc/Wi-Fi services..."
+systemctl restart pd-mapper.service rmtfs.service tqftpserv.service 2>/dev/null || true
+modprobe -r ath10k_snoc 2>/dev/null || true
+modprobe ath10k_snoc 2>/dev/null || true
+echo "Done. Check 'ip link' / 'iwctl device list'."

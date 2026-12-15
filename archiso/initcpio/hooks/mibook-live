@@ -1,0 +1,126 @@
+#!/usr/bin/ash
+
+_mibook_copy_esp_firmware() {
+    local newroot="$1"
+    local esp_dev esp_mnt fw_src fw_dst count f base
+
+    esp_dev="$(blkid -L MIBOOK_EFI 2>/dev/null || true)"
+    [ -n "$esp_dev" ] || return 0
+
+    esp_mnt="/run/live/esp"
+    mkdir -p "$esp_mnt"
+    if ! mount -t vfat -o ro "$esp_dev" "$esp_mnt"; then
+        err "Failed to mount MIBOOK_EFI ($esp_dev) for firmware loading"
+        return 0
+    fi
+
+    fw_src="$esp_mnt/firmware"
+    fw_dst="$newroot/usr/lib/firmware"
+    count=0
+
+    if [ -d "$fw_src" ]; then
+        mkdir -p "$fw_dst/qcom/XIAOMI/BOOK124" "$fw_dst/qcom/sc8180x"
+
+        # 1) Structured layout: firmware/qcom/...
+        if [ -d "$fw_src/qcom" ]; then
+            cp -a "$fw_src/qcom/." "$fw_dst/qcom/" || err "Failed copying firmware/qcom/"
+            count=$((count + $(find "$fw_src/qcom" -type f 2>/dev/null | wc -l)))
+        fi
+
+        # 1b) Shorthand structured layout: firmware/XIAOMI/...
+        if [ -d "$fw_src/XIAOMI" ]; then
+            cp -a "$fw_src/XIAOMI/." "$fw_dst/qcom/XIAOMI/" || err "Failed copying firmware/XIAOMI/"
+            count=$((count + $(find "$fw_src/XIAOMI" -type f 2>/dev/null | wc -l)))
+        fi
+
+        # 2) Flat drop-in layout: files directly inside firmware/
+        for f in "$fw_src"/*; do
+            [ -f "$f" ] || continue
+            base="${f##*/}"
+            case "$base" in
+                README*|readme*)
+                    continue
+                    ;;
+                a680_sqe.fw|a680_gmu.bin)
+                    cp -f "$f" "$fw_dst/qcom/$base"
+                    count=$((count + 1))
+                    ;;
+                venus.mbn|venus-noreloc.mbn)
+                    cp -f "$f" "$fw_dst/qcom/sc8180x/$base"
+                    count=$((count + 1))
+                    ;;
+                *.mbn|*.jsn|*.qdb|*.bin|*.fw)
+                    cp -f "$f" "$fw_dst/qcom/XIAOMI/BOOK124/$base"
+                    count=$((count + 1))
+                    ;;
+            esac
+        done
+    fi
+
+    umount "$esp_mnt" 2>/dev/null || true
+
+    if [ "$count" -gt 0 ]; then
+        msg ":: Loaded $count vendor firmware file(s) from MIBOOK_EFI/firmware/"
+    else
+        msg ":: No vendor firmware found in MIBOOK_EFI/firmware/ (continuing without blobs)"
+    fi
+}
+
+mibook_live_mount_handler() {
+    local newroot="$1"
+    local live_dev="" i=0
+
+    msg ":: Waiting for MIBOOK_LIVE medium..."
+    while [ "$i" -lt 30 ]; do
+        live_dev="$(blkid -L MIBOOK_LIVE 2>/dev/null || true)"
+        [ -n "$live_dev" ] && break
+        sleep 0.5
+        i=$((i + 1))
+    done
+
+    if [ -z "$live_dev" ]; then
+        err "Unable to find MIBOOK_LIVE partition!"
+        echo "You are being dropped to a recovery shell."
+        launch_interactive_shell
+        return 1
+    fi
+
+    modprobe -q loop 2>/dev/null || true
+    modprobe -q squashfs 2>/dev/null || true
+    modprobe -q overlay 2>/dev/null || true
+    modprobe -q ext4 2>/dev/null || true
+    modprobe -q vfat 2>/dev/null || true
+    modprobe -q nls_cp437 2>/dev/null || true
+
+    mkdir -p /run/live/medium /run/live/ro /run/live/rw
+    if ! mount -o ro "$live_dev" /run/live/medium; then
+        err "Failed to mount MIBOOK_LIVE ($live_dev)"
+        launch_interactive_shell
+        return 1
+    fi
+    if ! mount -t squashfs -o ro,loop /run/live/medium/airootfs.sfs /run/live/ro; then
+        err "Failed to mount airootfs.sfs (squashfs)"
+        launch_interactive_shell
+        return 1
+    fi
+    if ! mount -t tmpfs -o size=75%,mode=0755 tmpfs /run/live/rw; then
+        err "Failed to mount tmpfs overlay"
+        launch_interactive_shell
+        return 1
+    fi
+    mkdir -p /run/live/rw/upper /run/live/rw/work
+
+    if ! mount -t overlay overlay \
+        -o lowerdir=/run/live/ro,upperdir=/run/live/rw/upper,workdir=/run/live/rw/work \
+        "$newroot"; then
+        err "Failed to mount overlayfs root"
+        launch_interactive_shell
+        return 1
+    fi
+
+    _mibook_copy_esp_firmware "$newroot"
+}
+
+run_hook() {
+    mount_handler="mibook_live_mount_handler"
+}

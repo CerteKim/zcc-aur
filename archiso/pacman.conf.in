@@ -1,0 +1,23 @@
+[options]
+HoldPkg     = pacman glibc
+Architecture = aarch64
+CheckSpace
+ParallelDownloads = 5
+SigLevel    = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+[zcc-aur]
+SigLevel = Optional TrustAll
+Server = file://@REPO_DIR@
+
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+[extra]
+Include = /etc/pacman.d/mirrorlist
+
+[alarm]
+Include = /etc/pacman.d/mirrorlist
+
+[aur]
+Include = /etc/pacman.d/mirrorlist

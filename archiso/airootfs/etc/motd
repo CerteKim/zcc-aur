@@ -1,0 +1,10 @@
+
+Arch Linux ARM Live - Xiaomi Book S 12.4 (SC8180X / Linux 7.3.8)
+----------------------------------------------------------------
+* Wi-Fi:    iwctl station wlan0 connect <SSID>
+* Firmware: Drop vendor blobs into MIBOOK_EFI/firmware/ before booting,
+            or run `mibook-load-firmware <path>` from this shell.
+* Install:  parted / gdisk / mkfs.* / pacstrap / arch-chroot
+* NOTE:     Do NOT run `grub-install` on this machine (keep the working
+            embedded-DTB bootaa64.efi).
+
