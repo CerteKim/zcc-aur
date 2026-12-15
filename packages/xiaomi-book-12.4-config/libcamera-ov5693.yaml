@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: CC0-1.0
+# Xiaomi Book S 12.4 front camera (GalaxyCore GC5035, subdev name ov5693)
+# Multi-CCT Color Correction Matrices extracted from the board's Windows
+# QTI Chromatix tuning (com.qti.tuned.akerr_ov5695.bin, cc13_ipe).
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+  - Awb:
+  - Ccm:
+      ccms:
+        - ct: 2450
+          ccm: [  1.9650, -1.2793,  0.3144,
+                 -0.5061,  1.4081,  0.0980,
+                 -0.3204, -1.3441,  2.6645 ]
+        - ct: 2900
+          ccm: [  2.0226, -1.2681,  0.2455,
+                 -0.3506,  1.3976, -0.0470,
+                 -0.0448, -1.2215,  2.2662 ]
+        - ct: 3950
+          ccm: [  1.9479, -1.1636,  0.2157,
+                 -0.2320,  1.4159, -0.1839,
+                  0.1135, -1.1718,  2.0583 ]
+        - ct: 5200
+          ccm: [  1.9488, -1.1657,  0.2168,
+                 -0.1650,  1.2808, -0.1158,
+                  0.1704, -1.1494,  1.9790 ]
+        - ct: 6400
+          ccm: [  2.2022, -1.4358,  0.2336,
+                 -0.0723,  1.2867, -0.2144,
+                  0.2141, -1.1256,  1.9116 ]
+        - ct: 7500
+          ccm: [  2.3312, -1.5391,  0.2079,
+                 -0.0700,  1.2088, -0.1388,
+                  0.2415, -1.1654,  1.9239 ]
+  - Adjust:
+  - Agc:
+...
