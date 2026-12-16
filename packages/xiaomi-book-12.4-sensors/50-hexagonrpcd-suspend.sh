@@ -82,36 +82,26 @@ pre)
 	;;
 
 post)
-	# The daemon is what hands the SSC its sensor registry, so it has to be
-	# back.  Wait for the FastRPC device first: if the SLPI crashed anyway,
-	# remoteproc is busy re-creating it.
-	i=0
-	while [ ! -e /dev/fastrpc-sdsp ] && [ "$i" -lt 30 ]; do
-		sleep 1
-		i=$((i + 1))
-	done
-	if [ -e /dev/fastrpc-sdsp ]; then
-		log "/dev/fastrpc-sdsp is present after ${i}s; starting the sensor stack"
-		systemctl start hexagonrpcd-sdsp.service || log "service start failed"
-		systemctl start hexagonrpcd-sdsp.path || log "path start failed"
-	else
-		log "/dev/fastrpc-sdsp did not appear within ${i}s"
-	fi
+	# Never sleep synchronously in a system-sleep post hook: systemd-sleep
+	# keeps user.slice frozen (black screen, unresponsive desktop) until all
+	# post hooks return.  Re-arming the .path unit is non-blocking and will
+	# start hexagonrpcd-sdsp.service immediately if /dev/fastrpc-sdsp is
+	# already present, or the moment remoteproc re-creates it after a crash.
+	systemctl start --no-block hexagonrpcd-sdsp.path || log "path start failed"
 
-	# Only touch the proxy when it is really gone, so a healthy accelerometer
-	# is never dropped on a resume that went fine.  Note that mutter may then
-	# need its claim recipe re-run (~/.local/bin/mutter-accelerometer-claim.sh)
-	# from the user session - a root hook cannot do that.  The proxy needs a
-	# while to re-discover the SSC, so HasAccelerometer is logged for the
-	# record and may well read false here.
-	if command -v busctl >/dev/null 2>&1 &&
-			! systemctl is-active --quiet iio-sensor-proxy.service; then
-		log "iio-sensor-proxy is down; restarting it"
-		systemctl restart iio-sensor-proxy.service || log "proxy restart failed"
-		sleep 3
-		log "HasAccelerometer=$(busctl --system get-property \
-			net.hadess.SensorProxy /net/hadess/SensorProxy \
-			net.hadess.SensorProxy HasAccelerometer 2>/dev/null || echo '?') (early, may still be false)"
+	if [ -e /dev/fastrpc-sdsp ]; then
+		log "/dev/fastrpc-sdsp is present; starting the sensor stack"
+		systemctl start --no-block hexagonrpcd-sdsp.service || log "service start failed"
+		# Only touch the proxy when it is really gone, so a healthy
+		# accelerometer is never dropped on a resume that went fine.
+		# iio-sensor-proxy-wait-ssc.conf handles waiting for QRTR 400
+		# asynchronously without blocking resume.
+		if ! systemctl is-active --quiet iio-sensor-proxy.service; then
+			log "iio-sensor-proxy is down; starting it"
+			systemctl start --no-block iio-sensor-proxy.service || log "proxy start failed"
+		fi
+	else
+		log "/dev/fastrpc-sdsp not present at resume; hexagonrpcd-sdsp.path armed"
 	fi
 	;;
 esac
