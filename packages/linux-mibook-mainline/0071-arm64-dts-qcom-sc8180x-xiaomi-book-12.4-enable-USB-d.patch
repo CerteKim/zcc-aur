@@ -1,0 +1,39 @@
+From 3a5b97779f4cbb5d81796cd45e16c9392cfe872a Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 13:54:10 +0800
+Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable USB
+ dual-role on usb_prim
+
+The external Type-C port is wired to usb_prim (0xa600000) and its PMIC
+GLINK connector@0 already describes dual power/data roles linked to
+usb_prim_dwc3_hs. Hardware bring-up via q1n1 confirmed that usb_prim
+operates cleanly in device mode (CDC ACM) when connected to a Linux host.
+
+Switch usb_prim_dwc3 from host-only to dr_mode = "otg" with
+usb-role-switch and role-switch-default-mode = "host" so host mode
+remains the default while UCSI/pmic-glink can switch the controller to
+peripheral mode (UDC) when connected to another host.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+index a153a2830063..30a88ea7ecb6 100644
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -1287,7 +1287,9 @@ &usb_prim {
+ };
+ 
+ &usb_prim_dwc3 {
+-	dr_mode = "host";
++	dr_mode = "otg";
++	usb-role-switch;
++	role-switch-default-mode = "host";
+ };
+ 
+ &usb_prim_dwc3_hs {
+-- 
+2.56.1
+
