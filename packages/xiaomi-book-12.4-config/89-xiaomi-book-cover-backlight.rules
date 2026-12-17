@@ -1,0 +1,16 @@
+# Xiaomi Book S 12.4 (sc8180x): turn off cover keyboard backlight (SINO WEALTH
+# 2717:5032) by hardware-disabling its USB root-hub port while the panel is off.
+#
+# Triggered directly by panel-himax-hx83121a's drm_panel enable/disable uevents
+# (PANEL_POWER=1/0 on SUBSYSTEM=="mipi-dsi"): fires once per DPMS on/off across
+# all compositors and TTYs, with zero daemon, zero polling, zero Python, and
+# zero fork/exec (in-process [subsys/sysname]attr assignment in systemd-udevd).
+#
+# Why port disable instead of USB runtime autosuspend:
+#   - 2717:5032 floods -EOVERFLOW (-75) and kills the touchpad after runtime
+#     resume without a port reset.
+#   - USB_QUIRK_RESET_RESUME causes Linux usbcore to refuse runtime autosuspend
+#     whenever usbhid holds needs_remote_wakeup=1.
+#   - Windows uses standard inbox usbccgp/hidusb with D3 + port reset on resume.
+ACTION=="change", SUBSYSTEM=="mipi-dsi", ENV{PANEL_POWER}=="0", ATTR{[usb/usb1]1-0:1.0/usb1-port2/disable}="1"
+ACTION=="change", SUBSYSTEM=="mipi-dsi", ENV{PANEL_POWER}=="1", ATTR{[usb/usb1]1-0:1.0/usb1-port2/disable}="0"

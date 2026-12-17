@@ -23,7 +23,7 @@
 
 pkgname=panel-himax-hx83121a-dkms
 pkgver=1.0.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Himax HX83121A DSI panel driver (Xiaomi Book S 12.4 PNC panel) - DKMS"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"

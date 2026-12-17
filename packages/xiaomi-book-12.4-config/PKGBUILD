@@ -49,7 +49,7 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=22
+pkgrel=23
 pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, cover USB wakeup off, touchpad fuzz, Himax touch bind retry + resume rebind, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
@@ -85,8 +85,7 @@ source=(
     '90-xiaomi-camera-dmabuf.rules'
     'libcamera-ov5693.yaml'
     'libcamera-ov13858.yaml'
-    'xiaomi-book-cover-backlight.py'
-    'xiaomi-book-cover-backlight.service'
+    '89-xiaomi-book-cover-backlight.rules'
 )
 sha256sums=(
     '1aa507fc753ddd903d84ac1376af7d3942b8ecce423ebb240355f9f40fb77853'
@@ -111,8 +110,7 @@ sha256sums=(
     'd05d2361886f1be55ed3109defb9a590fc0a2e53e5239ffae193306866f9d97b'
     '471a666700b24905373c0cc01a038b00f7a14f967f7cf082c7f27d2f2739b666'
     '1ea04e3845fd6105e21aa4c665345abef64a05560ebac190f5c954cfa12c6676'
-    '29b5dd3f02347435c3fc7faf3198b901ef5596c3ba645f3b30b517f04dc24176'
-    '0a5f4845cf5a92b6aa4901d11848a731f983d7f4ce62bd77e6ed157afc006864'
+    '105752a52a65ffd5905dd636f171654d7763e617e21f8a5c20eb7bf2fc428a56'
 )
 
 package() {
@@ -201,12 +199,9 @@ package() {
     install -Dm644 libcamera-ov13858.yaml \
         "$pkgdir/usr/share/libcamera/ipa/simple/ov13858.yaml"
 
-    # Cover keyboard backlight sync: hardware-disable the root-hub port while the
-    # display backlight is off (2717:5032 floods -EOVERFLOW after runtime suspend
-    # without a port reset, and USB_QUIRK_RESET_RESUME disables autosuspend).
-    install -Dm755 xiaomi-book-cover-backlight.py \
-        "$pkgdir/usr/local/bin/xiaomi-book-cover-backlight.py"
-    install -Dm644 xiaomi-book-cover-backlight.service \
-        "$pkgdir/usr/lib/systemd/system/xiaomi-book-cover-backlight.service"
+    # Cover keyboard backlight sync: pure udev rule driven by panel-himax-hx83121a
+    # PANEL_POWER=0/1 uevents (zero daemon, zero polling, zero Python).
+    install -Dm644 89-xiaomi-book-cover-backlight.rules \
+        "$pkgdir/usr/lib/udev/rules.d/89-xiaomi-book-cover-backlight.rules"
 
 }

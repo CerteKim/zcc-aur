@@ -9,6 +9,7 @@
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/kobject.h>
 #include <linux/module.h>
 #include <linux/mod_devicetable.h>
 #include <linux/of.h>
@@ -233,8 +234,26 @@ static int himax_get_modes(struct drm_panel *panel,
 	return num_modes;
 }
 
+static int himax_enable(struct drm_panel *panel)
+{
+	char *envp[] = { "PANEL_POWER=1", NULL };
+
+	kobject_uevent_env(&panel->dev->kobj, KOBJ_CHANGE, envp);
+	return 0;
+}
+
+static int himax_disable(struct drm_panel *panel)
+{
+	char *envp[] = { "PANEL_POWER=0", NULL };
+
+	kobject_uevent_env(&panel->dev->kobj, KOBJ_CHANGE, envp);
+	return 0;
+}
+
 static const struct drm_panel_funcs himax_panel_funcs = {
 	.prepare = himax_prepare,
+	.enable = himax_enable,
+	.disable = himax_disable,
 	.unprepare = himax_unprepare,
 	.get_modes = himax_get_modes,
 };

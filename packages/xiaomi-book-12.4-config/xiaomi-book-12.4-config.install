@@ -23,7 +23,7 @@ post_install() {
     _reload
     _warn_shadow
     echo ":: Run 'sudo grub-mkconfig -o /boot/grub/grub.cfg' to update GRUB entries."
-    echo ":: Optional services: bluetooth-bdaddr.service, ra9530-charge-policy.service, xiaomi-book-cover-backlight.service"
+    echo ":: Optional services: bluetooth-bdaddr.service, ra9530-charge-policy.service"
     echo ":: Re-login for cover/touchpad libinput rules to take effect."
 }
 
