@@ -1,0 +1,121 @@
+# Maintainer: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+#
+# Mesa 26.3.2 (freedreno, llvmpipe, softpipe) with a one-line fix for a
+# permanent purged-BO / GEM-handle leak in fd_bo_cache_alloc() on msm/Adreno:
+# when the kernel shrinker purges cached BOs, fd_bo_cache_alloc() appends them
+# to a stack-local `freelist` and retries the bucket; if a subsequent entry is
+# still alive, it returned early without calling fd_bo_del_list_nocache().
+# On long-lived GLES compositors (e.g. Denial on SC8180X / Adreno 680), purged
+# BOs stay in the GPU VM (unmapped VMA slots) until msm submit fails with
+# -28 (ENOSPC).
+#
+# Named `mesa-freedreno` (without `epoch=1`) rather than `mesa` because GitHub
+# Releases sanitizes colons (`:`) in asset filenames into dots (`.`), which
+# breaks pacman downloads of `mesa-1:26.3.2-...`.  provides/conflicts mirrors
+# `iio-sensor-proxy-ssc` so pacman swaps out the stock `mesa` package cleanly.
+# Once the fix lands in an upstream Mesa release, reinstall stock `mesa`.
+
+pkgname=mesa-freedreno
+pkgver=26.3.2
+pkgrel=1
+pkgdesc="Open-source OpenGL drivers (freedreno purged-BO leak fix for Xiaomi Book S 12.4)"
+arch=('aarch64')
+url="https://www.mesa3d.org/"
+license=('MIT AND BSD-3-Clause AND SGI-B-2.0')
+depends=(
+  expat
+  glibc
+  libdrm
+  libelf
+  libgcc
+  libglvnd
+  libstdc++
+  libx11
+  libxcb
+  libxext
+  libxshmfence
+  libxxf86vm
+  llvm-libs
+  lm_sensors
+  spirv-tools
+  wayland
+  zlib
+  zstd
+)
+makedepends=(
+  bison
+  flex
+  glslang
+  llvm
+  meson
+  ninja
+  python-mako
+  python-packaging
+  python-yaml
+  wayland-protocols
+)
+provides=(
+  "mesa=1:$pkgver-$pkgrel"
+  "libva-mesa-driver=1:$pkgver-$pkgrel"
+  "mesa-libgl=1:$pkgver-$pkgrel"
+  libva-driver
+  opengl-driver
+)
+conflicts=(
+  'mesa'
+  'libva-mesa-driver<1:24.2.7-1'
+  'mesa-libgl<17.0.1-2'
+)
+options=(!lto !debug)
+source=(
+  "https://archive.mesa3d.org/mesa-${pkgver}.tar.xz"
+  "0001-freedreno-bo-cache-free-purged-freelist-on-hit.patch"
+)
+sha256sums=(
+  'a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d'
+  'SKIP'
+)
+
+prepare() {
+  cd "mesa-${pkgver}"
+  patch -Np1 -i "${srcdir}/0001-freedreno-bo-cache-free-purged-freelist-on-hit.patch"
+  echo "${pkgver}-freedreno${pkgrel}" > VERSION
+}
+
+build() {
+  local meson_options=(
+    --optimization 2
+    -D android-libbacktrace=disabled
+    -D b_ndebug=true
+    -D egl=enabled
+    -D freedreno-kmds=msm,virtio
+    -D gallium-drivers=freedreno,llvmpipe,softpipe
+    -D gallium-extra-hud=true
+    -D gallium-mediafoundation=disabled
+    -D gallium-rusticl=false
+    -D gallium-va=disabled
+    -D gbm=enabled
+    -D gles1=disabled
+    -D gles2=enabled
+    -D glvnd=enabled
+    -D glx=dri
+    -D html-docs=disabled
+    -D libunwind=disabled
+    -D llvm=enabled
+    -D microsoft-clc=disabled
+    -D platforms=x11,wayland
+    -D teflon=false
+    -D valgrind=disabled
+    -D vulkan-drivers=
+    -D vulkan-layers=
+  )
+
+  arch-meson "mesa-${pkgver}" build "${meson_options[@]}"
+  meson compile -C build
+}
+
+package() {
+  meson install -C build --destdir "${pkgdir}" --no-rebuild
+  ln -sr "${pkgdir}/usr/lib/libGLX_mesa.so.0" "${pkgdir}/usr/lib/libGLX_indirect.so.0"
+  install -Dm644 "mesa-${pkgver}/docs/license.rst" -t "${pkgdir}/usr/share/licenses/${pkgname}"
+}

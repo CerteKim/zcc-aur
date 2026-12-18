@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 09:05:00 +0800
+Subject: [PATCH] freedreno/drm: free purged BOs on cache hit in fd_bo_cache_alloc
+
+When fd_bo_cache_alloc() pops a BO from a bucket whose backing pages
+were purged by the kernel shrinker (madvise(bo, true) <= 0), it appends
+the BO to the stack-local `freelist` and jumps back to `retry:`.
+
+If a subsequent iteration finds a non-purged BO in the same bucket,
+fd_bo_cache_alloc() returns immediately without calling
+fd_bo_del_list_nocache(&freelist), permanently leaking every purged BO
+collected on `freelist` (both the userspace `fd_bo` struct and its GEM
+handle / GPU VMA slot).
+
+On long-lived compositors under memory pressure (observed with Denial
+under GLES on msm/Adreno 680), thousands of purged BOs accumulate until
+GPU IOVA space is exhausted and msm submit fails with -ENOSPC.
+
+Flush `freelist` (when non-empty) right before returning the cached BO.
+
+Cc: mesa-stable
+---
+ src/freedreno/drm/freedreno_bo_cache.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/freedreno/drm/freedreno_bo_cache.c b/src/freedreno/drm/freedreno_bo_cache.c
+index 1111111..2222222 100644
+--- a/src/freedreno/drm/freedreno_bo_cache.c
++++ b/src/freedreno/drm/freedreno_bo_cache.c
+@@ -261,6 +261,8 @@ retry:
+          bo->reloc_flags = FD_RELOC_FLAGS_INIT;
+          BO_CACHE_INC(bucket, hits);
+          fd_alloc_log(bo, FD_ALLOC_CACHE, FD_ALLOC_ACTIVE);
++         if (!list_is_empty(&freelist))
++            fd_bo_del_list_nocache(&freelist);
+          return bo;
+       }
+       BO_CACHE_INC(bucket, misses);
+-- 
+2.47.0
