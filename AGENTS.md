@@ -173,7 +173,7 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0069–0070 (7.3.8) | 摄像头对焦与切换稳定性修复：`0069` 在 `camss-vfe.c` 的 `vfe_buf_done()` 采样 `SGRBG10P` 中央 16 页计算归一化 Tenengrad 清晰度并喂给 `a51_s5k3l6_af_feed()` 驱动 `GT9769T` 连续 CDAF（按 `sgt->orig_nents` 遍历而非 IOMMU 合并后的 `sgt->nents`，修复 4208×3120 16 MB 帧下采样不到的缺陷）；`0070` 在 `s5k3l6`/`gc5035` 的寄存器读写与 VCM DAC 写入中增加短暂重试，避免前后摄共用 `cci0`/`a51_cam_l14a` 切换时单次 `master 0 queue 0 timeout` 中断 `s_stream()` 导致 `libcamera`/WirePlumber 卡死。 |
 | 0071 (7.3.8) | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: enable USB dual-role on usb_prim`。将外置 Type-C（`&usb_prim_dwc3`）切为 `dr_mode = "otg"` + `usb-role-switch`（默认 `host`），支持外接主机设备模式，并在未插设备时由 `pmic-glink` 切 `role=none` 自动拆掉 `xhci` 与 PHY 供电。 |
 | 0072 (7.3.8) | `ASoC: codecs: wcd934x: fix extclk and sysclk refcount leak on playback stop`。`__wcd934x_cdc_mclk_enable(wcd, false)` 原先在读到 `WCD934X_CDC_SWR_CLK_EN_MASK` 时直接 `return 0`，而音频停播时 DAPM `POST_PMD` 早于 SoundWire 3 秒 autosuspend 执行，导致每次播音都永久泄漏 +1 次 `wcd->sysclk_users` 与 `wcd->extclk`（`RPMH_LN_BB_CLK2`），XO 缓冲时钟整机不关。移除该早退并用 `guard(mutex)(&wcd->sysclk_mutex)` 串行化模拟偏置与 sysclk 开关，停播后 `ln_bb_clk2` 归零。**通用主线缺陷，值得发上游**。 |
-| 0073 (7.3.8) | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: disable unused usb_sec and usb_mp SS PHYs`。禁用物理未接线的 `usb_sec`（`a8f8800.usb`、`usb_sec_hsphy`/`qmpphy`、`connector@1`、`usbsec-sbu-mux`）及 `usb_mp` 两颗 SuperSpeed QMP PHY（`usb_mp_qmpphy0`/`1`），并将 `usb_mp_dwc3` 约束为 `high-speed` + 双 HS PHY；消除 `dwc3` 运行时挂起仅进 L2 不下电导致的 5 颗空转 PHY 长期 LDO 投票与时钟开销。 |
+| 0073 (7.3.8) | `arm64: dts: qcom: sc8180x-xiaomi-book-12.4: disable unused usb_sec`。禁用物理未接线的次 Type-C 控制器 `usb_sec`（`a8f8800.usb`、`usb_sec_hsphy`/`qmpphy`、`connector@1`、`usbsec-sbu-mux`），消除其空转 PHY 长期 LDO 投票与时钟开销。**注意**：不可同时裁掉 `&usb_mp` 的 `usb_mp_qmpphy0`/`1`（多口 `qcom,sc8180x-dwc3-mp` 缺 PIPE 时钟会导致键盘盖 `2717:5032` 休眠唤醒后卡顿和 `-EOVERFLOW` 刷屏）。 |
 
 ---
 
@@ -227,7 +227,7 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
   unbind/bind 仍然能触发一次重新初始化）。**根治**仍是 DT 里补 ACPI
   `\_SB.PEP0.LPXC` 给 `\_SB.TSC1` 的上电时序（GPIO 54 → LDO4_C/LDO12_E → 200 ms →
   IRQ 122，见 `~/repo/acpi-dumps/dsdt.dsl`）。
-* **不要给 `usb_prim`（`a6f8800.usb` / `a600000.usb` 及其动态 `xhci-hcd.*.auto`）设 `power/control=auto`**：`usb_prim` 故意未加 `wakeup-source`，启用 `auto` 后插 U 盘拉起的 `xhci` 会在 ~500 ms 内自动挂起断时钟导致外设无法枚举；未插设备时 `dr_mode="otg"` 已由 `pmic-glink` 切 `role=none` 自动拆 `xhci` 并断 PHY 供电。`89-xiaomi-book-usb-pm.rules` 因此只作用于带 `wakeup-source` 的 `usb_mp`（`a4f8800`/`a400000` 及其 `xhci` 子节点）。
+* **不要给 `usb_prim`（`a6f8800.usb`/`a600000.usb`）或 `usb_mp`（`a4f8800.usb`/`a400000.usb` 及 `xhci-hcd.*.auto`）加 udev `power/control=auto` 规则**：`usb_prim` 无 `wakeup-source`，启用 `auto` 会导致插 U 盘时 `xhci` ~500 ms 断时钟无法枚举；`usb_mp` 与息屏禁端口规则 `89-xiaomi-book-cover-backlight.rules`（`usb1-port2/disable=1`）冲突，息屏 6 秒后会反复触发 `a4f8800.usb: port-2 HS-PHY not in L2` 并诱发键盘盖 `2717:5032` 唤醒后卡顿 / `-75`（`-EOVERFLOW`）刷屏。键盘盖省电与背光同步统一交由 `89-xiaomi-book-cover-backlight.rules` + `usbcore.quirks=2717:5032:g` 处理。
 * **`09_xiaomi_book_dtb` 已移除 `pd_ignore_unused`（实机 EL2 验收正常）**：`venus_gdsc`、`vcodec0_gdsc`、`vcodec1_gdsc` 与 `titan_top_gdsc` 均可在空闲时自然落到 `off-0`，而显示/MMNOC 链路所需的 `mdss_gdsc` 与 `hlos1_vote_mmnoc_mmu_tbu_*` 仍保持 `on`。`clk_ignore_unused` 暂仍保留。
 * **cover 的 USB wakeup 默认是开的**：`2717:5032`（键盘/触控板复合设备，本机唯一
   的非 hub USB 设备）`power/wakeup=enabled`，合盖装包时一次按键就能把机器叫醒，

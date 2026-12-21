@@ -1,20 +1,16 @@
 From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
-Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: disable unused usb_sec and usb_mp SS PHYs
+Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: disable unused usb_sec
 
 Xiaomi Book S 12.4 has only a single external USB-C port (usb_prim) and a
 Full-Speed USB 2.0 pogo keyboard cover on usb_mp.  The secondary Type-C
 controller (usb_sec, usb_sec_hsphy, usb_sec_qmpphy, usbsec-sbu-mux, and
-pmic-glink connector@1) and the two SuperSpeed QMP PHYs on usb_mp
-(usb_mp_qmpphy0 and usb_mp_qmpphy1) are not wired on this board.
+pmic-glink connector@1) is not wired on this board.
 
-Keeping them enabled left five unused PHYs permanently active because
-dwc3 runtime suspend places PHYs into L2 rather than powering them off,
-holding >150 mA of LDO votes (ldo3/ldo5/ldo12/ldo16) and >15 clocks
-enabled at all times.
-
-Leave usb_sec and the usb_mp QMP PHYs disabled, drop connector@1 and
-usbsec-sbu-mux, and restrict usb_mp_dwc3 to its two HS PHYs in high-speed
-mode.
+Keeping usb_sec enabled leaves its HS and QMP PHYs and controller clocks
+active across idle.  Leave usb_sec and its PHYs disabled and drop
+connector@1 and usbsec-sbu-mux, while keeping usb_mp and its QMP PHYs
+untouched because the multiport controller requires them for stable
+suspend/resume with the detachable cover (2717:5032).
 
 Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 ---
@@ -98,41 +94,7 @@ Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
  };
  
  &spmi_bus {
-@@ -1232,6 +1177,12 @@
- 	status = "okay";
- };
- 
-+&usb_mp_dwc3 {
-+	phys = <&usb_mp_hsphy0>, <&usb_mp_hsphy1>;
-+	phy-names = "usb2-0", "usb2-1";
-+	maximum-speed = "high-speed";
-+};
-+
- &usb_mp_hsphy0 {
- 	vdda-pll-supply = <&vreg_l5e_0p88>;
- 	vdda18-supply = <&vreg_l12a_1p8>;
-@@ -1248,20 +1199,6 @@
- 	status = "okay";
- };
- 
--&usb_mp_qmpphy0 {
--	vdda-phy-supply = <&vreg_l3c_1p2>;
--	vdda-pll-supply = <&vreg_l5e_0p88>;
--
--	status = "okay";
--};
--
--&usb_mp_qmpphy1 {
--	vdda-phy-supply = <&vreg_l3c_1p2>;
--	vdda-pll-supply = <&vreg_l5e_0p88>;
--
--	status = "okay";
--};
--
- &usb_prim_hsphy {
- 	vdda-pll-supply = <&vreg_l5e_0p88>;
- 	vdda18-supply = <&vreg_l12a_1p8>;
-@@ -1301,39 +1238,6 @@
+@@ -1301,39 +1246,6 @@
  	remote-endpoint = <&pmic_glink_con0_ss>;
  };
  
@@ -172,7 +134,7 @@ Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
  &venus {
  	compatible = "certe,sc8180x-vpu-diag";
  	clocks = <&rpmhcc RPMH_CXO_CLK>,
-@@ -1544,23 +1448,6 @@
+@@ -1544,23 +1456,6 @@
  			function = "gpio";
  			bias-disable;
  			drive-strength = <16>;
