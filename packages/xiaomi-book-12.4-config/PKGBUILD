@@ -49,7 +49,7 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=27
+pkgrel=28
 pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, cover USB wakeup off, touchpad fuzz, Himax touch bind retry + resume rebind, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
@@ -89,7 +89,7 @@ source=(
     '89-xiaomi-book-usb-pm.rules'
 )
 sha256sums=(
-    'b6469583bed2f505b5c1e836c72e937525745469445837c9c33008b6998f32c3'
+    '538b0f1a39aee51974255a5d81c588e3a92f01dca2006268ad5ef0c56471b0cd'
     '3856760ba63f0606ccb11f58e19118ac699514bd78ed6fca18e7f848206f104f'
     'a0874bb7bb6453f1b1a87132e5c0024d1bd10f30cac5e86fbb295bea41ebc79c'
     '5ef010dc36521ebaefc33f0731fc4664476c27d83fe7b11c2cb571820386cbb6'

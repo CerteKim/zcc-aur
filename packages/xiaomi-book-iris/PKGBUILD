@@ -1,6 +1,6 @@
 # Maintainer: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 pkgname=xiaomi-book-iris
-pkgver=0.7.1
+pkgver=0.7.3
 pkgrel=1
 pkgdesc='Qualcomm SC8180X Iris DKMS and VA-API hardware video decoding/encoding for the Xiaomi Book S 12.4'
 arch=('aarch64')
@@ -13,7 +13,7 @@ optdepends=('linux-mibook-mainline: supported board kernel and base device tree'
             'dtc: apply the Book S overlay to an older board DTB'
             'libva-utils: check the decoder/encoder capabilities with vainfo')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('039e3daf34e1bac058a353ea568c67b2e55b644626817fec8658f321a286e59e')
+sha256sums=('ed921fdd01399e186f45d4d1e6718d5d5d9632c02c2963b5a5d4ab42bb022834')
 
 build() {
     local root="$srcdir/iris-vaapi-sc8180-$pkgver"

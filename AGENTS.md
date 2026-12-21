@@ -228,7 +228,7 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
   `\_SB.PEP0.LPXC` 给 `\_SB.TSC1` 的上电时序（GPIO 54 → LDO4_C/LDO12_E → 200 ms →
   IRQ 122，见 `~/repo/acpi-dumps/dsdt.dsl`）。
 * **不要给 `usb_prim`（`a6f8800.usb` / `a600000.usb` 及其动态 `xhci-hcd.*.auto`）设 `power/control=auto`**：`usb_prim` 故意未加 `wakeup-source`，启用 `auto` 后插 U 盘拉起的 `xhci` 会在 ~500 ms 内自动挂起断时钟导致外设无法枚举；未插设备时 `dr_mode="otg"` 已由 `pmic-glink` 切 `role=none` 自动拆 `xhci` 并断 PHY 供电。`89-xiaomi-book-usb-pm.rules` 因此只作用于带 `wakeup-source` 的 `usb_mp`（`a4f8800`/`a400000` 及其 `xhci` 子节点）。
-* **暂勿盲目删除 `09_xiaomi_book_dtb` 里的 `pd_ignore_unused`**：上游 `sc8180x.dtsi` 尚未给 `HLOS1_VOTE_MMNOC_MMU_TBU_{HF0,HF1,SF}_GDSC` 挂载消费者，直接去掉 `pd_ignore_unused` 可能导致显示/MMNOC DMA 访问异常；要移除须先补齐相关 GDSC 绑定并实机验证。
+* **`09_xiaomi_book_dtb` 已移除 `pd_ignore_unused`（实机 EL2 验收正常）**：`venus_gdsc`、`vcodec0_gdsc`、`vcodec1_gdsc` 与 `titan_top_gdsc` 均可在空闲时自然落到 `off-0`，而显示/MMNOC 链路所需的 `mdss_gdsc` 与 `hlos1_vote_mmnoc_mmu_tbu_*` 仍保持 `on`。`clk_ignore_unused` 暂仍保留。
 * **cover 的 USB wakeup 默认是开的**：`2717:5032`（键盘/触控板复合设备，本机唯一
   的非 hub USB 设备）`power/wakeup=enabled`，合盖装包时一次按键就能把机器叫醒，
   醒来要付 2.1 s 的 resume。`89-xiaomi-book-cover-usb-wakeup.rules` 把它关掉；
@@ -246,8 +246,11 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 * **安装布局与系统前提**：VA-API 后端装到 libva 标准路径 `/usr/lib/dri/msm_drv_video.so`（保留发行版
   Mesa/libdrm）；DKMS 源码落在 `/usr/src/xiaomi-book-iris-$pkgver`；overlay 落在
   `/usr/share/xiaomi-book-iris/book-s-iris.dtbo`。依赖 EL1 内核及 headers、启用 Iris 的 DTB、
-  以及本机固件 `qcvss8180.mbn`。固件延迟到首次分配编解码缓冲才启动；启动后默认阻止系统 `s2idle`
-  直至重启（`sc_s2idle_test=1` 仅放行一次测试挂起）。
+  以及本机固件 `qcvss8180.mbn`。固件延迟到首次分配编解码缓冲才启动；`0.7.3+` 在 EL2 下默认开启
+  `s2idle` 与空闲 5 秒自动断电（`sc_s2idle_poweroff=1`、`sc_idle_poweroff_ms=5000`）：执行
+  `HFI_CMD_SYS_PC_PREP` → 同步停 IRQ → `WRAPPER_A9SS_SW_RESET` 停 ARM9 → `iommu_unmap` 固件 5 MiB →
+  关时钟/清 ICC/释放 `venus`/`vcodec0`/`vcodec1` GDSC 与 `mmcx` 性能态，支持无限次 `s2idle` 并在
+  下次编解码时 `~10 ms` `CTRL_INIT` 按需冷重启；EL1 下可通过 `sc_s2idle_test=1` 走保留域回退路径。
 * **`0.6.0-1` 实机验收能力**：
   - **硬件解码（`/dev/video0`，VA-API + V4L2 M2M）**：H.264 / HEVC Main / HEVC Main 10（P010）/ VP8 /
     VP9 Profile 0 / VP9 Profile 2（10-bit P010，含 alt-ref），全编码最高 **4096×4096**。

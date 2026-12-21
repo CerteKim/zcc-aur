@@ -24,10 +24,10 @@ DTB_IRIS_REL=qcom/sc8180x-xiaomi-book-12.4-iris.dtb
 DTB_EL2_REL=qcom/sc8180x-xiaomi-book-12.4-el2.dtb
 KERNELS="linux-mibook-mainline"
 
-# Hardware options this port needs: keep unused clocks/power-domains on, skip
-# broken UEFI pointer-auth/runtime services, keep SMMU in non-strict
-# translated mode, and prefer aggressive PCIe ASPM L1.2 + TEO cpuidle.
-EXTRA="clk_ignore_unused pd_ignore_unused arm64.nopauth iommu.passthrough=0 iommu.strict=0 efi=noruntime pcie_aspm.policy=powersupersave cpuidle.governor=teo"
+# Hardware options this port needs: keep unused clocks on, skip broken UEFI
+# pointer-auth/runtime services, keep SMMU in non-strict translated mode,
+# and prefer aggressive PCIe ASPM L1.2 + TEO cpuidle.
+EXTRA="clk_ignore_unused arm64.nopauth iommu.passthrough=0 iommu.strict=0 efi=noruntime pcie_aspm.policy=powersupersave cpuidle.governor=teo"
 
 detect_uuid() {
     local target="$1" uuid="" src="" dev=""
