@@ -11,23 +11,31 @@
 #
 # 注意：
 #   * 笔的 BLE 地址是 **随机地址、会轮换** —— 所以本脚本按【名字】查找，不写死 MAC；
-#   * 笔是睡眠型设备，容易掉线：脚本会先尝试连接，连上后立刻读；
-#   * 读不到时试试让笔动一下（用它在屏幕上划、按按键）把它唤醒后重跑。
-#   * BlueZ 5.88 起 `bluetoothctl info` 在 LE 连接时会把同一属性打两遍：
-#     顶层的 `Connected: yes` 和 `LE.Connected: yes`（Paired/Bonded 同理）。
-#     所以必须按行首的**准确属性名**取值，不能用 /Connected/ 这种模糊匹配 ——
-#     否则拿到的是 "yes\nyes"，跟 "yes" 永远不相等，于是每次都误判成"未连接"。
+#   * 笔是睡眠型设备，容易掉线：默认模式会先尝试连接（CONNECT_TIMEOUT 秒），连上后立刻读；
+#   * --passive 模式绝不主动发起 bluetoothctl connect/pair：仅在笔已经连接时读电量，
+#     未连接直接以退出码 2 返回，用于停充待机期间零射频唤醒；
+#   * Connected/Bonded 优先通过 busctl 读 org.bluez.Device1 属性，避免 BlueZ 5.88
+#     `bluetoothctl info` 重复输出 `Connected:` / `LE.Connected:` 并减少子进程开销。
 #
 # 用法:
 #   ./ra9530-pen-battery.sh              # 输出百分比数字
 #   ./ra9530-pen-battery.sh --verbose    # 输出细节
-#   NAME="Xiaomi Smart Pen" ./ra9530-pen-battery.sh
+#   ./ra9530-pen-battery.sh --passive    # 仅在已连接时读取（未连接返回码 2）
+#   NAME="Xiaomi Smart Pen" CONNECT_TIMEOUT=10 ./ra9530-pen-battery.sh
 
 set -u
 
 NAME=${NAME:-Xiaomi Smart Pen}
+CONNECT_TIMEOUT=${CONNECT_TIMEOUT:-10}
 VERBOSE=0
-[[ "${1:-}" == "--verbose" || "${1:-}" == "-v" ]] && VERBOSE=1
+PASSIVE=0
+
+for arg in "$@"; do
+    case "$arg" in
+        --verbose|-v) VERBOSE=1 ;;
+        --passive|--no-connect) PASSIVE=1 ;;
+    esac
+done
 
 log() { [[ $VERBOSE -eq 1 ]] && echo "$@" >&2; return 0; }
 die() { echo "错误: $*" >&2; exit 1; }
@@ -35,10 +43,22 @@ die() { echo "错误: $*" >&2; exit 1; }
 command -v bluetoothctl >/dev/null || die "缺少 bluetoothctl（bluez-utils）"
 command -v busctl      >/dev/null || die "缺少 busctl（systemd）"
 
-# 取 bluetoothctl info 里顶层的属性值。行首只允许空白，所以 `LE.Connected:`
-# 这类带前缀的变体（BlueZ 5.88 起在 LE 连接时成对出现）不会被误匹配。
+# 取 bluetoothctl info 里顶层的属性值（busctl 不可用时的兜底）。
+# 行首只允许空白，避免匹配 BlueZ 5.88 的 `LE.Connected:` / `LE.Bonded:`。
 info_prop() {
     bluetoothctl info "$1" 2>/dev/null | sed -n "s/^[[:space:]]*$2: //p" | head -n 1
+}
+
+# 优先走 D-Bus 读 org.bluez.Device1 的布尔属性（返回 yes / no）
+device_bool_prop() {
+    local path=$1 addr=$2 prop=$3 val
+    val=$(busctl --system get-property org.bluez "$path" \
+              org.bluez.Device1 "$prop" 2>/dev/null | awk '{print $2}')
+    case "$val" in
+        true)  echo yes; return 0 ;;
+        false) echo no;  return 0 ;;
+    esac
+    info_prop "$addr" "$prop"
 }
 
 # 1) 按名字找设备（地址会变，不能写死）
@@ -51,36 +71,42 @@ fi
 log "找到 $NAME -> $addr"
 path="/org/bluez/hci0/dev_${addr//:/_}"
 
-# 2) 未连接就先连
-state=$(info_prop "$addr" Connected)
+# 2) 检查连接状态；被动模式绝不触发 BLE 主动连接/扫描
+state=$(device_bool_prop "$path" "$addr" Connected)
 if [[ "$state" != "yes" ]]; then
-    log "未连接，尝试连接 ..."
-    bluetoothctl --timeout 25 connect "$addr" >/dev/null 2>&1
-    state=$(info_prop "$addr" Connected)
+    if [[ $PASSIVE -eq 1 ]]; then
+        echo "未连接（被动模式，跳过主动连接）" >&2
+        exit 2
+    fi
+    log "未连接，尝试连接（超时 ${CONNECT_TIMEOUT}s）..."
+    bluetoothctl --timeout "$CONNECT_TIMEOUT" connect "$addr" >/dev/null 2>&1
+    state=$(device_bool_prop "$path" "$addr" Connected)
 fi
 [[ "$state" == "yes" ]] || die "连不上（笔可能在睡觉：用它在屏幕上划一下再试；也确认手机 App 没有占着它）"
 log "已连接"
 
-# 2.4) 未绑定就先配对 —— 经验上「所有 GATT 读取都失败」的最常见原因就是
+# 2.4) 未绑定就先配对（仅主动模式）—— 经验上「所有 GATT 读取都失败」的最常见原因就是
 #      设备要求加密链路，而未配对时连 harmless 的特征也不让读，甚至直接掉线。
-paired=$(info_prop "$addr" Bonded)
-if [[ "$paired" != "yes" ]]; then
-    log "尚未绑定，尝试配对（Just Works；若屏幕有提示请确认）..."
-    bluetoothctl >/dev/null 2>&1 <<EOF
+if [[ $PASSIVE -eq 0 ]]; then
+    paired=$(device_bool_prop "$path" "$addr" Bonded)
+    if [[ "$paired" != "yes" ]]; then
+        log "尚未绑定，尝试配对（Just Works；若屏幕有提示请确认）..."
+        bluetoothctl >/dev/null 2>&1 <<EOF
 agent on
 default-agent
 pair $addr
 trust $addr
 EOF
-    paired=$(info_prop "$addr" Bonded)
-    log "配对后 Bonded=$paired"
-    if [[ "$paired" != "yes" ]]; then
-        echo "配对未成功 —— 请手动跑一次并把输出贴出来：" >&2
-        echo "  bluetoothctl" >&2
-        echo "  > agent on" >&2
-        echo "  > default-agent" >&2
-        echo "  > pair $addr" >&2
-        echo "  > trust $addr" >&2
+        paired=$(device_bool_prop "$path" "$addr" Bonded)
+        log "配对后 Bonded=$paired"
+        if [[ "$paired" != "yes" ]]; then
+            echo "配对未成功 —— 请手动跑一次并把输出贴出来：" >&2
+            echo "  bluetoothctl" >&2
+            echo "  > agent on" >&2
+            echo "  > default-agent" >&2
+            echo "  > pair $addr" >&2
+            echo "  > trust $addr" >&2
+        fi
     fi
 fi
 
@@ -107,9 +133,11 @@ done < <(busctl --system tree org.bluez 2>/dev/null | grep -oE "${path}[a-zA-Z0-
 log "电量特征: $char"
 
 # 4) 读值（返回形如: ay 1 96  -> 最后一个数字就是百分比）
-# 笔空闲时会掉线：连上后立刻反复重试，并允许重新连接
+# 笔空闲时会掉线：主动模式允许重新连接，被动模式只读不重连
 out=""; pct=""
-for round in 1 2 3; do
+max_rounds=3
+[[ $PASSIVE -eq 1 ]] && max_rounds=1
+for (( round=1; round<=max_rounds; round++ )); do
     for try in 1 2 3 4 5 6 7 8; do
         out=$(busctl --system call org.bluez "$char" \
                   org.bluez.GattCharacteristic1 ReadValue 'a{sv}' 0 2>&1) && {
@@ -118,8 +146,9 @@ for round in 1 2 3; do
         }
         sleep 0.2
     done
+    [[ $round -lt $max_rounds ]] || break
     log "第 $round 轮失败（$out），重新连接再试 ..."
-    bluetoothctl --timeout 20 connect "$addr" >/dev/null 2>&1
+    bluetoothctl --timeout "$CONNECT_TIMEOUT" connect "$addr" >/dev/null 2>&1
 done
 [[ "$pct" =~ ^[0-9]+$ ]] || {
     echo "读取失败（最后一轮: $out）" >&2

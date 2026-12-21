@@ -15,15 +15,26 @@
 
 pkgname=ra9530-dkms
 pkgver=1.0.4
-pkgrel=2
+pkgrel=3
 pkgdesc="Renesas RA9530 wireless power transmitter — Xiaomi Book S 12.4 stylus charger (DKMS)"
 arch=('any')
 url="https://github.com/CerteKim/ra9530-mainline"
 license=('GPL-2.0-or-later')
 depends=('dkms')
 install=$pkgname.install
-source=("$pkgname-$pkgver.tar.gz::https://github.com/CerteKim/ra9530-mainline/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('84c196485dd943420923c3934639ccf7b613c5ea22425d074e0184aa6d848b53')
+source=(
+    "$pkgname-$pkgver.tar.gz::https://github.com/CerteKim/ra9530-mainline/archive/refs/tags/v$pkgver.tar.gz"
+    '0001-idle-power-savings.patch'
+)
+sha256sums=(
+    '84c196485dd943420923c3934639ccf7b613c5ea22425d074e0184aa6d848b53'
+    '0bfb98c6574a7b4997a332a51b2ed2cf0fc5e47fc4aeb7a787bb7b1bf29671d3'
+)
+
+prepare() {
+    cd "$srcdir/ra9530-mainline-$pkgver"
+    patch -Np1 -i "$srcdir/0001-idle-power-savings.patch"
+}
 
 package() {
     # DKMS looks the sources up as /usr/src/${PACKAGE_NAME}-${PACKAGE_VERSION}

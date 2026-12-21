@@ -1,0 +1,352 @@
+--- a/driver/ra9530-charger.c
++++ b/driver/ra9530-charger.c
+@@ -138,10 +138,12 @@
+  * transition and userspace acting on the notification - but they are edge
+  * triggered: edges that arrive while the system is suspended are lost, and a
+  * pen resting at the edge of the dock's field makes the hall flip between
+- * states.  The five second monitor is far too coarse for a dock that mutes the
+- * digitizer, so keep a check of our own.
++ * states.  When hall IRQs are registered, run a one-shot 1 s post-edge /
++ * post-resume verification and then relax to a slow 30 s safety net to avoid
++ * waking the CPU at 1 Hz while idle.  Without IRQs, keep the 1 s poll.
+  */
+-#define RA9530_DETECT_POLL_MS	1000
++#define RA9530_DETECT_POLL_MS		1000
++#define RA9530_DETECT_POLL_IDLE_MS	30000
+ 
+ /*
+  * This hardware never reports the pen's state of charge through the charger
+@@ -476,6 +478,27 @@
+ 	       gpiod_get_value_cansleep(chg->detect[1]);
+ }
+ 
++static bool ra9530_has_detect_gpios(const struct ra9530_chg *chg)
++{
++	return chg->detect[0] || chg->detect[1];
++}
++
++static bool ra9530_has_detect_irqs(const struct ra9530_chg *chg)
++{
++	int i;
++	bool has_gpio = false;
++
++	for (i = 0; i < ARRAY_SIZE(chg->detect); i++) {
++		if (!chg->detect[i])
++			continue;
++		has_gpio = true;
++		if (chg->detect_irq[i] <= 0)
++			return false;
++	}
++
++	return has_gpio;
++}
++
+ /*
+  * Recompute the pen state and publish a change.
+  *
+@@ -489,14 +512,14 @@
+  * kicks fsnotify, so both poll() and inotify see the change.  It is safe from
+  * the threaded IRQ context.
+  *
+- * Caller holds chg->lock.
++ * Caller holds chg->lock.  Returns true if pen_present changed.
+  */
+-static void ra9530_pen_update(struct ra9530_chg *chg)
++static bool ra9530_pen_update(struct ra9530_chg *chg)
+ {
+ 	bool pen = ra9530_pen_present(chg);
+ 
+ 	if (pen == chg->pen_present)
+-		return;
++		return false;
+ 
+ 	dev_info(chg->dev, "pen %s\n", pen ? "attached" : "detached");
+ 	chg->pen_present = pen;
+@@ -510,6 +533,8 @@
+ 	sysfs_notify(&chg->dev->kobj, NULL, "pen_present");
+ 	if (chg->psy)
+ 		power_supply_changed(chg->psy);
++
++	return true;
+ }
+ 
+ /* ------------------------------------------------------------ power supply */
+@@ -744,7 +769,7 @@
+ 			     const char *buf, size_t count)
+ {
+ 	struct ra9530_chg *chg = dev_get_drvdata(dev);
+-	bool on;
++	bool on, prev_tx, tx_changed;
+ 	int ret;
+ 
+ 	ret = kstrtobool(buf, &on);
+@@ -752,13 +777,18 @@
+ 		return ret;
+ 
+ 	mutex_lock(&chg->lock);
++	prev_tx = chg->tx_active;
+ 	chg->tx_disabled = !on;
+ 	if (!on)
+ 		ra9530_tx_disable(chg);
++	tx_changed = (chg->tx_active != prev_tx);
+ 	mutex_unlock(&chg->lock);
+ 
++	if (tx_changed && chg->psy)
++		power_supply_changed(chg->psy);
++
+ 	if (on)
+-		schedule_delayed_work(&chg->monitor, 0);
++		mod_delayed_work(system_wq, &chg->monitor, 0);
+ 
+ 	return count;
+ }
+@@ -828,6 +858,7 @@
+ {
+ 	struct ra9530_chg *chg = data;
+ 	u32 status = 0;
++	bool psy_changed = false;
+ 
+ 	mutex_lock(&chg->lock);
+ 
+@@ -895,6 +926,7 @@
+ 
+ 			chg->soc = soc;
+ 			if (changed) {
++				psy_changed = true;
+ 				if (!ra9530_read(chg, RA9530_REG_PACKET, pkt,
+ 						 sizeof(pkt)))
+ 					dev_info(chg->dev,
+@@ -915,7 +947,7 @@
+ out:
+ 	mutex_unlock(&chg->lock);
+ 
+-	if (chg->psy)
++	if (psy_changed && chg->psy)
+ 		power_supply_changed(chg->psy);
+ 
+ 	return IRQ_HANDLED;
+@@ -952,10 +984,19 @@
+ {
+ 	struct ra9530_chg *chg = container_of(to_delayed_work(work),
+ 					      struct ra9530_chg, detect_debounce);
++	bool changed;
+ 
+ 	mutex_lock(&chg->lock);
+-	ra9530_pen_update(chg);
++	changed = ra9530_pen_update(chg);
+ 	mutex_unlock(&chg->lock);
++
++	if (changed)
++		mod_delayed_work(system_wq, &chg->monitor, 0);
++
++	/* One quick settle verification, then detect_poll relaxes to idle. */
++	if (ra9530_has_detect_gpios(chg))
++		mod_delayed_work(system_wq, &chg->detect_poll,
++				 msecs_to_jiffies(RA9530_DETECT_POLL_MS));
+ }
+ 
+ /*
+@@ -967,24 +1008,38 @@
+ {
+ 	struct ra9530_chg *chg = container_of(to_delayed_work(work),
+ 					      struct ra9530_chg, detect_poll);
++	unsigned int interval = ra9530_has_detect_irqs(chg) ?
++				RA9530_DETECT_POLL_IDLE_MS :
++				RA9530_DETECT_POLL_MS;
++	bool changed;
+ 
+ 	mutex_lock(&chg->lock);
+-	ra9530_pen_update(chg);
++	changed = ra9530_pen_update(chg);
+ 	mutex_unlock(&chg->lock);
+ 
+-	schedule_delayed_work(&chg->detect_poll,
+-			      msecs_to_jiffies(RA9530_DETECT_POLL_MS));
++	if (changed)
++		mod_delayed_work(system_wq, &chg->monitor, 0);
++
++	if (ra9530_has_detect_gpios(chg))
++		schedule_delayed_work(&chg->detect_poll,
++				      msecs_to_jiffies(interval));
+ }
+ 
+ static void ra9530_monitor_work(struct work_struct *work)
+ {
+ 	struct ra9530_chg *chg = container_of(to_delayed_work(work),
+ 					      struct ra9530_chg, monitor);
+-	bool pen;
++	bool pen, prev_tx, prev_full, psy_changed;
++	int prev_soc;
+ 	int ret = 0;
++	unsigned long next_delay = 0;
+ 
+ 	mutex_lock(&chg->lock);
+ 
++	prev_tx = chg->tx_active;
++	prev_full = chg->charge_full;
++	prev_soc = chg->soc;
++
+ 	/*
+ 	 * Fallback for the hall edges: they are edge triggered, and edges that
+ 	 * happen while the system is suspended are not delivered.
+@@ -992,74 +1047,97 @@
+ 	ra9530_pen_update(chg);
+ 	pen = chg->pen_present;
+ 
+-	ra9530_refresh_locked(chg);
+-
+ 	if (!pen) {
+ 		ra9530_tx_disable(chg);
++		chg->rpp_idle_since = 0;
++		/* No pen docked: stay quiet until hall IRQ/poll or resume. */
+ 	} else if (chg->charge_full) {
+ 		/*
+ 		 * Re-check hourly: a pen that is full now may want a top-up later,
+ 		 * and the only way to find out is to offer power again.
+ 		 */
+-		if (chg->full_since &&
+-		    time_after(jiffies, chg->full_since +
+-			       msecs_to_jiffies(RA9530_RECHECK_MS))) {
++		unsigned long recheck_at = chg->full_since +
++					   msecs_to_jiffies(RA9530_RECHECK_MS);
++
++		if (chg->full_since && time_after_eq(jiffies, recheck_at)) {
+ 			dev_info(chg->dev, "re-checking the pen's charge state\n");
+ 			chg->charge_full = false;
+ 			chg->rpp_idle_since = 0;
++			if (chg->tx_disabled) {
++				ra9530_tx_disable(chg);
++			} else {
++				ret = ra9530_tx_enable(chg);
++				ra9530_refresh_locked(chg);
++				next_delay = msecs_to_jiffies(RA9530_MONITOR_MS);
++			}
+ 		} else {
+ 			ra9530_tx_disable(chg);
++			chg->rpp_idle_since = 0;
++			if (chg->full_since)
++				next_delay = max(1UL, recheck_at - jiffies);
+ 		}
+ 	} else if (chg->tx_disabled) {
+ 		ra9530_tx_disable(chg);
++		chg->rpp_idle_since = 0;
++		/* Disabled by userspace: enabled_store() kicks monitor on re-enable. */
+ 	} else {
+ 		ret = ra9530_tx_enable(chg);
+-	}
++		ra9530_refresh_locked(chg);
+ 
+-	/*
+-	 * Full detection.  Two possible sources:
+-	 *  - the state of charge, but only on hardware that actually reports it
+-	 *    (a CSP interrupt must have been seen at least once);
+-	 *  - otherwise the pen simply stops drawing power.
+-	 */
+-	if (pen && chg->tx_active) {
+-		if (chg->irq_seen & RA9530_INT_CSP) {
+-			if (chg->soc >= RA9530_SOC_FULL) {
+-				dev_info(chg->dev, "pen reports full (%d %%)\n",
+-					 chg->soc);
+-				chg->charge_full = true;
+-				chg->full_since = jiffies;
+-				ra9530_tx_disable(chg);
+-			}
+-		} else {
+-			if (chg->rpp <= RA9530_RPP_IDLE_MAX) {
+-				if (!chg->rpp_idle_since)
+-					chg->rpp_idle_since = jiffies;
+-				else if (time_after(jiffies, chg->rpp_idle_since +
+-					   msecs_to_jiffies(RA9530_RPP_IDLE_MS))) {
+-					dev_info(chg->dev,
+-						 "pen stopped drawing power (rpp=%u), assuming fully charged\n",
+-						 chg->rpp);
++		/*
++		 * Full detection.  Two possible sources:
++		 *  - the state of charge, but only on hardware that actually reports it
++		 *    (a CSP interrupt must have been seen at least once);
++		 *  - otherwise the pen simply stops drawing power.
++		 */
++		if (chg->tx_active) {
++			if (chg->irq_seen & RA9530_INT_CSP) {
++				if (chg->soc >= RA9530_SOC_FULL) {
++					dev_info(chg->dev, "pen reports full (%d %%)\n",
++						 chg->soc);
+ 					chg->charge_full = true;
+ 					chg->full_since = jiffies;
+-					chg->rpp_idle_since = 0;
+ 					ra9530_tx_disable(chg);
+ 				}
+ 			} else {
+-				chg->rpp_idle_since = 0;
++				if (chg->rpp <= RA9530_RPP_IDLE_MAX) {
++					if (!chg->rpp_idle_since)
++						chg->rpp_idle_since = jiffies;
++					else if (time_after(jiffies, chg->rpp_idle_since +
++						   msecs_to_jiffies(RA9530_RPP_IDLE_MS))) {
++						dev_info(chg->dev,
++							 "pen stopped drawing power (rpp=%u), assuming fully charged\n",
++							 chg->rpp);
++						chg->charge_full = true;
++						chg->full_since = jiffies;
++						chg->rpp_idle_since = 0;
++						ra9530_tx_disable(chg);
++					}
++				} else {
++					chg->rpp_idle_since = 0;
++				}
+ 			}
++		} else {
++			chg->rpp_idle_since = 0;
+ 		}
+-	} else {
+-		chg->rpp_idle_since = 0;
++
++		if (chg->charge_full)
++			next_delay = msecs_to_jiffies(RA9530_RECHECK_MS);
++		else
++			next_delay = msecs_to_jiffies(RA9530_MONITOR_MS);
+ 	}
+ 
++	psy_changed = (chg->tx_active != prev_tx ||
++		       chg->charge_full != prev_full ||
++		       chg->soc != prev_soc);
++
+ 	mutex_unlock(&chg->lock);
+ 
+-	if (!ret && chg->psy)
++	if (!ret && psy_changed && chg->psy)
+ 		power_supply_changed(chg->psy);
+ 
+-	schedule_delayed_work(&chg->monitor,
+-			      msecs_to_jiffies(RA9530_MONITOR_MS));
++	if (next_delay)
++		schedule_delayed_work(&chg->monitor, next_delay);
+ }
+ 
+ /* ------------------------------------------------------------ power mgmt */
+@@ -1083,9 +1161,10 @@
+ {
+ 	struct ra9530_chg *chg = dev_get_drvdata(dev);
+ 
+-	schedule_delayed_work(&chg->monitor, 0);
+-	schedule_delayed_work(&chg->detect_poll,
+-			      msecs_to_jiffies(RA9530_DETECT_POLL_MS));
++	mod_delayed_work(system_wq, &chg->monitor, 0);
++	if (ra9530_has_detect_gpios(chg))
++		mod_delayed_work(system_wq, &chg->detect_poll,
++				 msecs_to_jiffies(RA9530_DETECT_POLL_MS));
+ 
+ 	return 0;
+ }
+@@ -1280,8 +1359,9 @@
+ 			 ret);
+ 
+ 	schedule_delayed_work(&chg->monitor, 0);
+-	schedule_delayed_work(&chg->detect_poll,
+-			      msecs_to_jiffies(RA9530_DETECT_POLL_MS));
++	if (ra9530_has_detect_gpios(chg))
++		schedule_delayed_work(&chg->detect_poll,
++				      msecs_to_jiffies(RA9530_DETECT_POLL_MS));
+ 
+ 	dev_info(chg->dev, "registered, FOD threshold %u mW\n", fod_mw_active);
+ 
