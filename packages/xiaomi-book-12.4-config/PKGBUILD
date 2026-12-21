@@ -49,7 +49,7 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=25
+pkgrel=27
 pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, cover USB wakeup off, touchpad fuzz, Himax touch bind retry + resume rebind, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
@@ -86,9 +86,10 @@ source=(
     'libcamera-ov5693.yaml'
     'libcamera-ov13858.yaml'
     '89-xiaomi-book-cover-backlight.rules'
+    '89-xiaomi-book-usb-pm.rules'
 )
 sha256sums=(
-    '1aa507fc753ddd903d84ac1376af7d3942b8ecce423ebb240355f9f40fb77853'
+    'b6469583bed2f505b5c1e836c72e937525745469445837c9c33008b6998f32c3'
     '3856760ba63f0606ccb11f58e19118ac699514bd78ed6fca18e7f848206f104f'
     'a0874bb7bb6453f1b1a87132e5c0024d1bd10f30cac5e86fbb295bea41ebc79c'
     '5ef010dc36521ebaefc33f0731fc4664476c27d83fe7b11c2cb571820386cbb6'
@@ -111,6 +112,7 @@ sha256sums=(
     '471a666700b24905373c0cc01a038b00f7a14f967f7cf082c7f27d2f2739b666'
     '1ea04e3845fd6105e21aa4c665345abef64a05560ebac190f5c954cfa12c6676'
     '105752a52a65ffd5905dd636f171654d7763e617e21f8a5c20eb7bf2fc428a56'
+    'b9ca57d57096b882be90616eec9c52d5d23cbd9b37760cb2520e9e80eecc496b'
 )
 
 package() {
@@ -203,5 +205,10 @@ package() {
     # PANEL_POWER=0/1 uevents (zero daemon, zero polling, zero Python).
     install -Dm644 89-xiaomi-book-cover-backlight.rules \
         "$pkgdir/usr/lib/udev/rules.d/89-xiaomi-book-cover-backlight.rules"
+
+    # Enable runtime PM autosuspend on Qualcomm USB platform controllers
+    # (dwc3-qcom / dwc3 / xhci-hcd) without touching the cover HID device (1-2).
+    install -Dm644 89-xiaomi-book-usb-pm.rules \
+        "$pkgdir/usr/lib/udev/rules.d/89-xiaomi-book-usb-pm.rules"
 
 }

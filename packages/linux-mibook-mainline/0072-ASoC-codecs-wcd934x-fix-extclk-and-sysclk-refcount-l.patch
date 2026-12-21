@@ -1,0 +1,74 @@
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Subject: [PATCH] ASoC: codecs: wcd934x: fix extclk and sysclk refcount leak on playback stop
+
+In __wcd934x_cdc_mclk_enable(wcd, false), an early return checked
+WCD934X_CDC_SWR_CLK_EN_MASK and returned before calling
+wcd934x_disable_ana_bias_and_syclk() and clk_disable_unprepare(wcd->extclk).
+
+Because the SoundWire master holds WCD934X_CDC_SWR_CLK_EN_MASK until its
+3 s runtime autosuspend expires while DAPM runs POST_PMD immediately when
+audio playback stops, every playback session hit that early return and
+permanently leaked one reference on both wcd->sysclk_users and wcd->extclk
+(RPMH_LN_BB_CLK2).  When SoundWire subsequently suspended, it only dropped
+its own reference, leaving ln_bb_clk2 and the codec analog bias/sysclk
+stuck enabled for the remainder of the boot and blocking XO shutdown.
+
+wcd934x_swrm_clock() already pairs __wcd934x_cdc_mclk_enable(true/false),
+so the existing wcd->sysclk_users and extclk reference counts naturally keep
+the clock enabled while SoundWire is active.  Remove the early return and
+hold sysclk_mutex across the analog bias/sysclk register updates to prevent
+concurrent 0->1 / 1->0 races.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -1270,10 +1270,10 @@
+ 
+ static int wcd934x_enable_ana_bias_and_sysclk(struct wcd934x_codec *wcd)
+ {
+-	scoped_guard(mutex, &wcd->sysclk_mutex) {
+-		if (++wcd->sysclk_users != 1)
+-			return 0;
+-	}
++	guard(mutex)(&wcd->sysclk_mutex);
++
++	if (++wcd->sysclk_users != 1)
++		return 0;
+ 
+ 	regmap_update_bits(wcd->regmap, WCD934X_ANA_BIAS,
+ 			   WCD934X_ANA_BIAS_EN_MASK,
+@@ -1330,10 +1330,13 @@
+ 
+ static int wcd934x_disable_ana_bias_and_syclk(struct wcd934x_codec *wcd)
+ {
+-	scoped_guard(mutex, &wcd->sysclk_mutex) {
+-		if (--wcd->sysclk_users != 0)
+-			return 0;
+-	}
++	guard(mutex)(&wcd->sysclk_mutex);
++
++	if (WARN_ON_ONCE(wcd->sysclk_users <= 0))
++		return 0;
++
++	if (--wcd->sysclk_users != 0)
++		return 0;
+ 
+ 	regmap_update_bits(wcd->regmap, WCD934X_CLK_SYS_MCLK_PRG,
+ 			   WCD934X_EXT_CLK_BUF_EN_MASK |
+@@ -1360,15 +1363,6 @@
+ 		}
+ 		ret = wcd934x_enable_ana_bias_and_sysclk(wcd);
+ 	} else {
+-		int val;
+-
+-		regmap_read(wcd->regmap, WCD934X_CDC_CLK_RST_CTRL_SWR_CONTROL,
+-			    &val);
+-
+-		/* Don't disable clock if soundwire using it.*/
+-		if (val & WCD934X_CDC_SWR_CLK_EN_MASK)
+-			return 0;
+-
+ 		wcd934x_disable_ana_bias_and_syclk(wcd);
+ 		clk_disable_unprepare(wcd->extclk);
+ 	}

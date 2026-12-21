@@ -4,6 +4,8 @@ _reload() {
     systemd-hwdb update 2>/dev/null || true
     udevadm trigger --subsystem-match=input --action=change 2>/dev/null || true
     udevadm trigger --subsystem-match=usb --action=change 2>/dev/null || true
+    udevadm trigger --subsystem-match=platform --sysname-match='a4*usb' --action=change 2>/dev/null || true
+    udevadm trigger --subsystem-match=platform --sysname-match='xhci-hcd.*.auto' --action=change 2>/dev/null || true
     systemctl start xiaomi-touchscreen-bind.service 2>/dev/null || true
 }
 

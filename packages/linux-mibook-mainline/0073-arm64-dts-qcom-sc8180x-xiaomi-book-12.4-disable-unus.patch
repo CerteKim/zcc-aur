@@ -1,0 +1,198 @@
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Subject: [PATCH] arm64: dts: qcom: sc8180x-xiaomi-book-12.4: disable unused usb_sec and usb_mp SS PHYs
+
+Xiaomi Book S 12.4 has only a single external USB-C port (usb_prim) and a
+Full-Speed USB 2.0 pogo keyboard cover on usb_mp.  The secondary Type-C
+controller (usb_sec, usb_sec_hsphy, usb_sec_qmpphy, usbsec-sbu-mux, and
+pmic-glink connector@1) and the two SuperSpeed QMP PHYs on usb_mp
+(usb_mp_qmpphy0 and usb_mp_qmpphy1) are not wired on this board.
+
+Keeping them enabled left five unused PHYs permanently active because
+dwc3 runtime suspend places PHYs into L2 rather than powering them off,
+holding >150 mA of LDO votes (ldo3/ldo5/ldo12/ldo16) and >15 clocks
+enabled at all times.
+
+Leave usb_sec and the usb_mp QMP PHYs disabled, drop connector@1 and
+usbsec-sbu-mux, and restrict usb_mp_dwc3 to its two HS PHYs in high-speed
+mode.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -287,8 +287,7 @@
+ 
+ 		#address-cells = <1>;
+ 		#size-cells = <0>;
+-		orientation-gpios = <&tlmm 38 GPIO_ACTIVE_HIGH>,
+-				    <&tlmm 58 GPIO_ACTIVE_HIGH>;
++		orientation-gpios = <&tlmm 38 GPIO_ACTIVE_HIGH>;
+ 
+ 		connector@0 {
+ 			compatible = "usb-c-connector";
+@@ -325,41 +324,6 @@
+ 				};
+ 			};
+ 		};
+-
+-		connector@1 {
+-			compatible = "usb-c-connector";
+-			reg = <1>;
+-			power-role = "dual";
+-			data-role = "dual";
+-
+-			ports {
+-				#address-cells = <1>;
+-				#size-cells = <0>;
+-				port@0 {
+-					reg = <0>;
+-
+-					pmic_glink_con1_hs: endpoint {
+-						remote-endpoint = <&usb_sec_dwc3_hs>;
+-					};
+-				};
+-
+-				port@1 {
+-					reg = <1>;
+-
+-					pmic_glink_con1_ss: endpoint {
+-						remote-endpoint = <&usb_sec_qmpphy_out>;
+-					};
+-				};
+-
+-				port@2 {
+-					reg = <2>;
+-
+-					pmic_glink_con1_sbu: endpoint {
+-						remote-endpoint = <&usbsec_sbu_mux>;
+-					};
+-				};
+-			};
+-		};
+ 	};
+ 
+ 	lcdb_dummy: regulator-lcdb-dummy {
+@@ -482,25 +446,6 @@
+ 			};
+ 		};
+ 	};
+-
+-	usbsec-sbu-mux {
+-		compatible = "pericom,pi3usb102", "gpio-sbu-mux";
+-
+-		enable-gpios = <&tlmm 188 GPIO_ACTIVE_LOW>;
+-		select-gpios = <&tlmm 187 GPIO_ACTIVE_HIGH>;
+-
+-		pinctrl-names = "default";
+-		pinctrl-0 = <&usbsec_sbu_default>;
+-
+-		mode-switch;
+-		orientation-switch;
+-
+-		port {
+-			usbsec_sbu_mux: endpoint {
+-				remote-endpoint = <&pmic_glink_con1_sbu>;
+-			};
+-		};
+-	};
+ };
+ 
+ &spmi_bus {
+@@ -1232,6 +1177,12 @@
+ 	status = "okay";
+ };
+ 
++&usb_mp_dwc3 {
++	phys = <&usb_mp_hsphy0>, <&usb_mp_hsphy1>;
++	phy-names = "usb2-0", "usb2-1";
++	maximum-speed = "high-speed";
++};
++
+ &usb_mp_hsphy0 {
+ 	vdda-pll-supply = <&vreg_l5e_0p88>;
+ 	vdda18-supply = <&vreg_l12a_1p8>;
+@@ -1248,20 +1199,6 @@
+ 	status = "okay";
+ };
+ 
+-&usb_mp_qmpphy0 {
+-	vdda-phy-supply = <&vreg_l3c_1p2>;
+-	vdda-pll-supply = <&vreg_l5e_0p88>;
+-
+-	status = "okay";
+-};
+-
+-&usb_mp_qmpphy1 {
+-	vdda-phy-supply = <&vreg_l3c_1p2>;
+-	vdda-pll-supply = <&vreg_l5e_0p88>;
+-
+-	status = "okay";
+-};
+-
+ &usb_prim_hsphy {
+ 	vdda-pll-supply = <&vreg_l5e_0p88>;
+ 	vdda18-supply = <&vreg_l12a_1p8>;
+@@ -1301,39 +1238,6 @@
+ 	remote-endpoint = <&pmic_glink_con0_ss>;
+ };
+ 
+-&usb_sec_dwc3_hs {
+-	remote-endpoint = <&pmic_glink_con1_hs>;
+-};
+-
+-&usb_sec_hsphy {
+-	vdda-pll-supply = <&vreg_l5e_0p88>;
+-	vdda18-supply = <&vreg_l12a_1p8>;
+-	vdda33-supply = <&vreg_l16e_3p0>;
+-
+-	status = "okay";
+-};
+-
+-&usb_sec_qmpphy {
+-	vdda-phy-supply = <&vreg_l3c_1p2>;
+-	vdda-pll-supply = <&vreg_l5e_0p88>;
+-
+-	orientation-switch;
+-
+-	status = "okay";
+-};
+-
+-&usb_sec_qmpphy_out {
+-	remote-endpoint = <&pmic_glink_con1_ss>;
+-};
+-
+-&usb_sec {
+-	status = "okay";
+-};
+-
+-&usb_sec_dwc3 {
+-	dr_mode = "host";
+-};
+-
+ &venus {
+ 	compatible = "certe,sc8180x-vpu-diag";
+ 	clocks = <&rpmhcc RPMH_CXO_CLK>,
+@@ -1544,23 +1448,6 @@
+ 			function = "gpio";
+ 			bias-disable;
+ 			drive-strength = <16>;
+-		};
+-	};
+-
+-	usbsec_sbu_default: usbsec-sbu-state {
+-		oe-n-pins {
+-			pins = "gpio188";
+-			function = "gpio";
+-			bias-disable;
+-			drive-strength = <16>;
+-			output-high;
+-		};
+-
+-		sel-pins {
+-			pins = "gpio187";
+-			function = "gpio";
+-			bias-disable;
+-			drive-strength = <16>;
+ 		};
+ 	};
+ 
