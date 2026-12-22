@@ -1,0 +1,115 @@
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Subject: [PATCH 75/77] usb: dwc3: qcom: allow usb_prim runtime suspend when unplugged
+
+On Xiaomi Book S 12.4, usb_prim (a6f8800.usb / a600000.usb) stayed 100%
+runtime-active even when the Type-C port was unplugged or connected to a
+non-data charger, keeping usb30_prim_gdsc, 6 GCC clocks, and both HS/QMP
+PHYs powered continuously:
+1. role-switch-default-mode = "host" mapped UCSI USB_ROLE_NONE back to
+   HOST mode, spawning xhci-hcd (which forbids runtime PM).
+2. Both dwc3_core_probe() and dwc3_qcom_probe() called
+   pm_runtime_forbid().
+3. dwc3-qcom-legacy lacked host-only gating on the HS-PHY L2 check,
+   VBUS override restoration on resume, and system-sleep .prepare /
+   pm_runtime_set_active() sync on pm_resume.
+
+Drop role-switch-default-mode = "host" on &usb_prim_dwc3 so unplug
+parks in DEVICE mode (where dwc3_core_exit() tears down both PHYs), allow
+runtime PM strictly for OTG usb-role-switch controllers (leaving usb_mp
+untouched), and fix the three dwc3-qcom-legacy suspend/resume gaps.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+--- a/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
++++ b/arch/arm64/boot/dts/qcom/sc8180x-xiaomi-book-12.4.dts
+@@ -1231,7 +1231,6 @@
+ &usb_prim_dwc3 {
+ 	dr_mode = "otg";
+ 	usb-role-switch;
+-	role-switch-default-mode = "host";
+ };
+ 
+ &usb_prim_dwc3_hs {
+--- a/drivers/usb/dwc3/drd.c
++++ b/drivers/usb/dwc3/drd.c
+@@ -536,6 +536,9 @@
+ 		}
+ 	}
+ 
++	if (dwc->role_switch_default_mode == USB_DR_MODE_PERIPHERAL)
++		pm_runtime_allow(dwc->dev);
++
+ 	return 0;
+ }
+ #else
+--- a/drivers/usb/dwc3/dwc3-qcom-legacy.c
++++ b/drivers/usb/dwc3/dwc3-qcom-legacy.c
+@@ -431,10 +431,12 @@
+ 	if (qcom->is_suspended)
+ 		return 0;
+ 
+-	for (i = 0; i < qcom->num_ports; i++) {
+-		val = readl(qcom->qscratch_base + pwr_evnt_irq_stat_reg[i]);
+-		if (!(val & PWR_EVNT_LPM_IN_L2_MASK))
+-			dev_err(qcom->dev, "port-%d HS-PHY not in L2\n", i + 1);
++	if (dwc3_qcom_is_host(qcom)) {
++		for (i = 0; i < qcom->num_ports; i++) {
++			val = readl(qcom->qscratch_base + pwr_evnt_irq_stat_reg[i]);
++			if (!(val & PWR_EVNT_LPM_IN_L2_MASK))
++				dev_err(qcom->dev, "port-%d HS-PHY not in L2\n", i + 1);
++		}
+ 	}
+ 
+ 	for (i = qcom->num_clocks - 1; i >= 0; i--)
+@@ -483,6 +485,9 @@
+ 	if (ret)
+ 		dev_warn(qcom->dev, "failed to enable interconnect: %d\n", ret);
+ 
++	if (qcom->mode != USB_DR_MODE_HOST)
++		dwc3_qcom_vbus_override_enable(qcom, true);
++
+ 	/* Clear existing events from PHY related to L2 in/out */
+ 	for (i = 0; i < qcom->num_ports; i++) {
+ 		dwc3_qcom_setbits(qcom->qscratch_base,
+@@ -821,7 +826,9 @@
+ 	qcom->is_suspended = false;
+ 	pm_runtime_set_active(dev);
+ 	pm_runtime_enable(dev);
+-	pm_runtime_forbid(dev);
++	if (!(qcom->mode == USB_DR_MODE_OTG &&
++	      device_property_read_bool(&qcom->dwc3->dev, "usb-role-switch")))
++		pm_runtime_forbid(dev);
+ 
+ 	return 0;
+ 
+@@ -863,6 +870,11 @@
+ 	pm_runtime_disable(dev);
+ }
+ 
++static int __maybe_unused dwc3_qcom_pm_prepare(struct device *dev)
++{
++	return pm_runtime_suspended(dev) ? 1 : 0;
++}
++
+ static int __maybe_unused dwc3_qcom_pm_suspend(struct device *dev)
+ {
+ 	struct dwc3_qcom *qcom = dev_get_drvdata(dev);
+@@ -890,6 +902,10 @@
+ 
+ 	qcom->pm_suspended = false;
+ 
++	pm_runtime_disable(dev);
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++
+ 	return 0;
+ }
+ 
+@@ -908,6 +924,7 @@
+ }
+ 
+ static const struct dev_pm_ops dwc3_qcom_dev_pm_ops = {
++	.prepare = pm_sleep_ptr(dwc3_qcom_pm_prepare),
+ 	SET_SYSTEM_SLEEP_PM_OPS(dwc3_qcom_pm_suspend, dwc3_qcom_pm_resume)
+ 	SET_RUNTIME_PM_OPS(dwc3_qcom_runtime_suspend, dwc3_qcom_runtime_resume,
+ 			   NULL)

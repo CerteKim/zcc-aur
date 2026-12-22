@@ -1,0 +1,57 @@
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Subject: [PATCH 76/77] clk: qcom: gcc-sc8180x: guard pcie2 tbu and display axi clocks
+
+Add GCC_AGGRE_NOC_PCIE_TBU_CLK ("tbu") to &pcie2 in sc8180x.dtsi
+(matching vendor ACPI DSDT _PS0) and mark gcc_aggre_noc_pcie_tbu_clk,
+gcc_disp_hf_axi_clk, and gcc_disp_sf_axi_clk with CLK_IGNORE_UNUSED so
+late_initcall_sync clk_disable_unused() cannot gate active NVMe SMMU TBU
+or efifb display scanout AXI clocks before pcie-qcom/msm.ko bind.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+--- a/arch/arm64/boot/dts/qcom/sc8180x.dtsi
++++ b/arch/arm64/boot/dts/qcom/sc8180x.dtsi
+@@ -2143,13 +2143,15 @@
+ 				 <&gcc GCC_PCIE_2_CFG_AHB_CLK>,
+ 				 <&gcc GCC_PCIE_2_MSTR_AXI_CLK>,
+ 				 <&gcc GCC_PCIE_2_SLV_AXI_CLK>,
+-				 <&gcc GCC_PCIE_2_SLV_Q2A_AXI_CLK>;
++				 <&gcc GCC_PCIE_2_SLV_Q2A_AXI_CLK>,
++				 <&gcc GCC_AGGRE_NOC_PCIE_TBU_CLK>;
+ 			clock-names = "pipe",
+ 				      "aux",
+ 				      "cfg",
+ 				      "bus_master",
+ 				      "bus_slave",
+-				      "slave_q2a";
++				      "slave_q2a",
++				      "tbu";
+ 
+ 			assigned-clocks = <&gcc GCC_PCIE_2_AUX_CLK>;
+ 			assigned-clock-rates = <19200000>;
+--- a/drivers/clk/qcom/gcc-sc8180x.c
++++ b/drivers/clk/qcom/gcc-sc8180x.c
+@@ -1401,6 +1401,7 @@
+ 		.hw.init = &(struct clk_init_data){
+ 			.name = "gcc_aggre_noc_pcie_tbu_clk",
+ 			.ops = &clk_branch2_ops,
++			.flags = CLK_IGNORE_UNUSED,
+ 		},
+ 	},
+ };
+@@ -1669,6 +1670,7 @@
+ 		.hw.init = &(struct clk_init_data){
+ 			.name = "gcc_disp_hf_axi_clk",
+ 			.ops = &clk_branch2_ops,
++			.flags = CLK_IGNORE_UNUSED,
+ 		},
+ 	},
+ };
+@@ -1682,6 +1684,7 @@
+ 		.hw.init = &(struct clk_init_data){
+ 			.name = "gcc_disp_sf_axi_clk",
+ 			.ops = &clk_branch2_ops,
++			.flags = CLK_IGNORE_UNUSED,
+ 		},
+ 	},
+ };

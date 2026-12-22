@@ -1,0 +1,117 @@
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Subject: [PATCH 73/77] drm/msm/adreno: bind minimal a6xx-gmu platform driver
+
+a6xx_gpu_init() borrows the qcom,adreno-gmu platform device via
+of_find_device_by_node() without any platform_driver ever binding to it.
+Under strict fw_devlink with CONFIG_DRIVER_DEFERRED_PROBE_TIMEOUT=-1,
+2c6a000.gmu remains the sole unbound consumer blocking state_synced on
+both gcc-sc8180x (100000.clock-controller) and gpucc-sm8150
+(2c90000.clock-controller).  Because of_genpd_sync_state() never runs,
+boot-on unused GDSCs stay_on forever and pin parent SC8180X_CX sd_count,
+preventing CX/MX RPMh collapse during s2idle and runtime collapse of
+gpu_cx_gdsc.
+
+Register a minimal a6xx-gmu platform_driver (with driver_managed_dma and
+suppress_bind_attrs) before adreno_driver and defer a6xx_gmu_init() /
+a6xx_gmu_wrapper_init() until device_is_bound(&pdev->dev) is true.
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gmu.c
+@@ -5,6 +5,8 @@
+ #include <linux/clk.h>
+ #include <linux/firmware/qcom/qcom_scm.h>
+ #include <linux/interconnect.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
+ #include <linux/of_platform.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_domain.h>
+@@ -2214,6 +2216,11 @@
+ 	if (!pdev)
+ 		return -ENODEV;
+ 
++	if (!device_is_bound(&pdev->dev)) {
++		put_device(&pdev->dev);
++		return -EPROBE_DEFER;
++	}
++
+ 	gmu->dev = &pdev->dev;
+ 
+ 	ret = of_dma_configure(gmu->dev, node, true);
+@@ -2301,6 +2308,11 @@
+ 	if (!pdev)
+ 		return -ENODEV;
+ 
++	if (!device_is_bound(&pdev->dev)) {
++		put_device(&pdev->dev);
++		return -EPROBE_DEFER;
++	}
++
+ 	gmu->dev = &pdev->dev;
+ 
+ 	ret = of_dma_configure(gmu->dev, node, true);
+@@ -2505,3 +2517,36 @@
+ 
+ 	return ret;
+ }
++
++static int a6xx_gmu_probe(struct platform_device *pdev)
++{
++	return 0;
++}
++
++static const struct of_device_id a6xx_gmu_dt_match[] = {
++	{ .compatible = "qcom,adreno-gmu" },
++	{ .compatible = "qcom,adreno-gmu-wrapper" },
++	{ .compatible = "qcom,adreno-rgmu" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, a6xx_gmu_dt_match);
++
++static struct platform_driver a6xx_gmu_driver = {
++	.probe = a6xx_gmu_probe,
++	.driver = {
++		.name = "a6xx-gmu",
++		.of_match_table = a6xx_gmu_dt_match,
++		.suppress_bind_attrs = true,
++	},
++	.driver_managed_dma = true,
++};
++
++void __init a6xx_gmu_register(void)
++{
++	platform_driver_register(&a6xx_gmu_driver);
++}
++
++void __exit a6xx_gmu_unregister(void)
++{
++	platform_driver_unregister(&a6xx_gmu_driver);
++}
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.h
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.h
+@@ -773,4 +773,7 @@
+ 	readl_poll_timeout((gpu)->mmio + ((addr) << 2), val, cond, \
+ 		interval, timeout)
+ 
++void __init a6xx_gmu_register(void);
++void __exit a6xx_gmu_unregister(void);
++
+ #endif /* __ADRENO_GPU_H__ */
+--- a/drivers/gpu/drm/msm/adreno/adreno_device.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_device.c
+@@ -421,6 +421,7 @@
+ 	if (skip_gpu)
+ 		return;
+ 
++	a6xx_gmu_register();
+ 	platform_driver_register(&adreno_driver);
+ }
+ 
+@@ -430,4 +431,5 @@
+ 		return;
+ 
+ 	platform_driver_unregister(&adreno_driver);
++	a6xx_gmu_unregister();
+ }
