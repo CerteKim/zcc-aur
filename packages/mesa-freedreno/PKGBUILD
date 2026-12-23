@@ -1,6 +1,6 @@
 # Maintainer: Certe Kim <18364439+CerteKim@users.noreply.github.com>
 #
-# Mesa 26.3.2 (freedreno, llvmpipe, softpipe) with a one-line fix for a
+# Mesa 26.3.3 (freedreno, llvmpipe, softpipe) with a one-line fix for a
 # permanent purged-BO / GEM-handle leak in fd_bo_cache_alloc() on msm/Adreno:
 # when the kernel shrinker purges cached BOs, fd_bo_cache_alloc() appends them
 # to a stack-local `freelist` and retries the bucket; if a subsequent entry is
@@ -16,7 +16,7 @@
 # Once the fix lands in an upstream Mesa release, reinstall stock `mesa`.
 
 pkgname=mesa-freedreno
-pkgver=26.3.2
+pkgver=26.3.3
 pkgrel=1
 pkgdesc="Open-source OpenGL drivers (freedreno purged-BO leak fix for Xiaomi Book S 12.4)"
 arch=('aarch64')
@@ -72,7 +72,7 @@ source=(
   "0001-freedreno-bo-cache-free-purged-freelist-on-hit.patch"
 )
 sha256sums=(
-  'a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d'
+  '36d5dd6f96244ceb3ab27e93cd20da63c8c57800151d032955d4d7adc81df025'
   'SKIP'
 )
 
