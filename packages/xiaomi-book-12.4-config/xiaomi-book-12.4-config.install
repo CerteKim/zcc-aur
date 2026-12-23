@@ -6,6 +6,7 @@ _reload() {
     udevadm trigger --subsystem-match=usb --action=change 2>/dev/null || true
     udevadm trigger --subsystem-match=platform --sysname-match='a4*usb' --action=change 2>/dev/null || true
     udevadm trigger --subsystem-match=platform --sysname-match='xhci-hcd.*.auto' --action=change 2>/dev/null || true
+    /usr/lib/systemd/systemd-sysctl /usr/lib/sysctl.d/99-xiaomi-power.conf 2>/dev/null || true
     systemctl start xiaomi-touchscreen-bind.service 2>/dev/null || true
 }
 
@@ -14,7 +15,8 @@ _warn_shadow() {
     for f in \
         /etc/udev/rules.d/99-xiaomi-book-cover-internal.rules \
         /etc/udev/hwdb.d/99-xiaomi-book-touchpad-fuzz.hwdb \
-        /etc/systemd/system/ra9530-charge-policy.service; do
+        /etc/systemd/system/ra9530-charge-policy.service \
+        /etc/sysctl.d/99-xiaomi-power.conf; do
         if [ -e "$f" ]; then
             echo "WARNING: $f shadows the packaged file under /usr/lib; remove it to use the packaged copy."
         fi

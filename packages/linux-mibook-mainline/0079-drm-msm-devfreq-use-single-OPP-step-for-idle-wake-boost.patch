@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:12:00 +0800
+Subject: [PATCH] drm/msm/devfreq: use single-OPP step for speculative idle-wake boost
+
+msm_devfreq_active() calls msm_devfreq_boost(gpu, 2) whenever the GPU wakes
+after being idle longer than polling_ms (50 ms).  On Adreno 680 (SC8180X),
+doubling the lowest OPP (235 MHz @ LOW_SVS) yields 470 MHz, which rounds up
+to 530 MHz @ NOM -- jumping three OPPs and two voltage corners on every
+intermittent desktop or video frame wakeup.
+
+Meanwhile, msm_fence.c's deadline_work() also calls msm_devfreq_boost(gpu, 2)
+when a frame is genuinely about to miss its vblank deadline; throttling that
+reactive rescue path causes extra dropped frames on heavy 4K60 playback.
+
+Split the two paths:
+- Keep msm_devfreq_boost() at the original freq * factor for fence deadline
+  rescue in msm_fence.c.
+- Add msm_devfreq_boost_idle() for the speculative wake in msm_devfreq_active(),
+  controlled by the writable module parameter gpu_idle_boost_steps (default 1:
+  +1 OPP, i.e. 235 -> 315 MHz @ SVS; 0 disables idle boost; <0 restores the
+  legacy *2 jump).
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/msm_gpu_devfreq.c | 61 +++++++++++++++++++++++----
+ 1 file changed, 53 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/msm_gpu_devfreq.c b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
+--- a/drivers/gpu/drm/msm/msm_gpu_devfreq.c
++++ b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
+@@ -10,8 +10,15 @@
+ #include <linux/devfreq.h>
+ #include <linux/devfreq_cooling.h>
+ #include <linux/math64.h>
++#include <linux/moduleparam.h>
++#include <linux/pm_opp.h>
+ #include <linux/units.h>
+ 
++static int gpu_idle_boost_steps = 1;
++module_param(gpu_idle_boost_steps, int, 0644);
++MODULE_PARM_DESC(gpu_idle_boost_steps,
++	"OPP steps to raise on idle-wake GPU boost (0=disable, 1=+1 OPP default, <0=legacy *2)");
++
+ /*
+  * Power Management:
+  */
+@@ -267,16 +274,9 @@
+ 	dev_pm_qos_update_request(&df->boost_freq, 0);
+ }
+ 
+-void msm_devfreq_boost(struct msm_gpu *gpu, unsigned factor)
++static void msm_devfreq_set_boost(struct msm_gpu *gpu, uint64_t freq)
+ {
+ 	struct msm_gpu_devfreq *df = &gpu->devfreq;
+-	uint64_t freq;
+-
+-	if (!has_devfreq(gpu))
+-		return;
+-
+-	freq = get_freq(gpu);
+-	freq *= factor;
+ 
+ 	/*
+ 	 * A nice little trap is that PM QoS operates in terms of KHz,
+@@ -291,6 +291,51 @@
+ 			       HRTIMER_MODE_REL);
+ }
+ 
++void msm_devfreq_boost(struct msm_gpu *gpu, unsigned factor)
++{
++	uint64_t freq;
++
++	if (!has_devfreq(gpu))
++		return;
++
++	freq = get_freq(gpu);
++	freq *= factor;
++
++	msm_devfreq_set_boost(gpu, freq);
++}
++
++static void msm_devfreq_boost_idle(struct msm_gpu *gpu)
++{
++	int steps = READ_ONCE(gpu_idle_boost_steps);
++	unsigned long next;
++	uint64_t freq;
++	int i;
++
++	if (!has_devfreq(gpu) || steps == 0)
++		return;
++
++	if (steps < 0) {
++		msm_devfreq_boost(gpu, 2);
++		return;
++	}
++
++	freq = get_freq(gpu);
++	next = freq;
++	for (i = 0; i < steps; i++) {
++		struct dev_pm_opp *opp;
++
++		next++;
++		opp = dev_pm_opp_find_freq_ceil(&gpu->pdev->dev, &next);
++		if (IS_ERR(opp))
++			break;
++		next = dev_pm_opp_get_freq(opp);
++		dev_pm_opp_put(opp);
++		freq = next;
++	}
++
++	msm_devfreq_set_boost(gpu, freq);
++}
++
+ void msm_devfreq_active(struct msm_gpu *gpu)
+ {
+ 	struct msm_gpu_devfreq *df = &gpu->devfreq;
+@@ -333,7 +378,7 @@
+ 	 * the governor to ramp up the freq.. so give some boost
+ 	 */
+ 	if (idle_time > msm_devfreq_profile.polling_ms) {
+-		msm_devfreq_boost(gpu, 2);
++		msm_devfreq_boost_idle(gpu);
+ 	}
+ }
+ 
+-- 
+2.49.0
