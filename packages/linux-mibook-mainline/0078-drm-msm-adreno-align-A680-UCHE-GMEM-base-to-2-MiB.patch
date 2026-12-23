@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:25:00 +0800
+Subject: [PATCH] drm/msm/adreno: align A680 UCHE GMEM base to 2 MiB
+
+Adreno 680 (SC8180X / SC8180XP, ADRENO_6XX_GEN2) is the only GEN1/GEN2
+A6xx GPU with 2 MiB of on-chip GMEM (SZ_2M), whereas all other GEN1/GEN2
+parts have <= 1 MiB.
+
+On A6xx GEN1/GEN2, UCHE translates virtual addresses falling inside
+[UCHE_GMEM_RANGE_MIN, UCHE_GMEM_RANGE_MAX] into on-chip GMEM offsets by
+masking the low bits (va & (gmem_size - 1)), rather than subtracting
+UCHE_GMEM_RANGE_MIN.  Qualcomm's downstream KGSL driver accordingly sets
+uche_gmem_base = ALIGN(gmem_size, SZ_1M) (0x200000 for A680).
+
+Currently drm/msm hardcodes both REG_A6XX_UCHE_GMEM_RANGE_MIN and
+MSM_PARAM_GMEM_BASE to 0x100000 (SZ_1M) on A680.  Because 0x100000 has
+bit 20 set, every UCHE/TPL1 access to GMEM (va = 0x100000 + offset)
+wraps to (offset ^ 0x100000), swapping the lower and upper 1 MiB halves
+of GMEM.  This corrupts every Vulkan unaligned GMEM store (Turnip's
+store_cp_blit / store_3d_blit, triggered by partial-damage renderArea in
+compositors and GTK4), Vulkan input attachments in GMEM, and GLES
+framebuffer fetch on A680.
+
+Use SZ_2M (0x200000) for both REG_A6XX_UCHE_GMEM_RANGE_MIN and
+MSM_PARAM_GMEM_BASE on A680, keeping the GMEM VA range [0x200000,
+0x3fffff] well below the minimum GPU aperture start (SZ_16M /
+ADRENO_VM_START).
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/adreno/a6xx_gpu.c   | 11 ++++++++---
+ drivers/gpu/drm/msm/adreno/adreno_gpu.c |  4 +++-
+ 2 files changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+index 111111111111..222222222222 100644
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -1281,10 +1281,15 @@ static int hw_init(struct msm_gpu *gpu)
+ 	if (!(adreno_is_a650_family(adreno_gpu) ||
+ 	      adreno_is_a702(adreno_gpu) ||
+ 	      adreno_is_a730(adreno_gpu))) {
+-		gmem_range_min = (adreno_is_a740_family(adreno_gpu) ||
+-				  adreno_is_a722(adreno_gpu)) ? SZ_16M : SZ_1M;
++		if (adreno_is_a740_family(adreno_gpu) ||
++		    adreno_is_a722(adreno_gpu))
++			gmem_range_min = SZ_16M;
++		else if (adreno_is_a680(adreno_gpu))
++			gmem_range_min = SZ_2M;
++		else
++			gmem_range_min = SZ_1M;
+ 
+-		/* Set the GMEM VA range [0x100000:0x100000 + gpu->gmem - 1] */
++		/* Set the GMEM VA range [gmem_range_min:gmem_range_min + gpu->gmem - 1] */
+ 		gpu_write64(gpu, REG_A6XX_UCHE_GMEM_RANGE_MIN, gmem_range_min);
+ 
+ 		gpu_write64(gpu, REG_A6XX_UCHE_GMEM_RANGE_MAX,
+diff --git a/drivers/gpu/drm/msm/adreno/adreno_gpu.c b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
+index 333333333333..444444444444 100644
+--- a/drivers/gpu/drm/msm/adreno/adreno_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/adreno_gpu.c
+@@ -386,8 +386,10 @@ int adreno_get_param(struct msm_gpu *gpu, struct msm_context *ctx,
+ 			*value = SZ_64M;
+ 		else if (adreno_gpu->info->family >= ADRENO_6XX_GEN3)
+ 			*value = 0;
++		else if (adreno_is_a680(adreno_gpu))
++			*value = SZ_2M;
+ 		else
+-			*value = 0x100000;
++			*value = SZ_1M;
+ 		return 0;
+ 	case MSM_PARAM_CHIP_ID:
+ 		*value = adreno_gpu->chip_id;
+-- 
+2.49.0

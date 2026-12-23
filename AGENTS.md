@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 77 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，`7.3.8-9` 又摘除早期临时禁用 DPU UBWC scanout 的补丁以恢复 `DRM_FORMAT_MOD_QCOM_COMPRESSED`，其余按序重编号为 `0001..0077`），
+* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 78 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，`7.3.8-9` 摘除早期临时禁用 DPU UBWC scanout 的补丁以恢复 `DRM_FORMAT_MOD_QCOM_COMPRESSED`，`7.3.8-10` 增加 `0078` 修复 Adreno 680 的 `UCHE_GMEM_RANGE_MIN` / `MSM_PARAM_GMEM_BASE` 2 MiB 对齐问题，其余按序编号为 `0001..0078`），
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
