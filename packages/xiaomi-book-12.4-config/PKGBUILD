@@ -49,7 +49,7 @@
 
 pkgname=xiaomi-book-12.4-config
 pkgver=1
-pkgrel=30
+pkgrel=31
 pkgdesc="Xiaomi Book S 12.4 (sc8180x): ALSA UCM profile, Bluetooth address fix, GRUB device tree entry, cover-internal udev rule, cover USB wakeup off, touchpad fuzz, Himax touch bind retry + resume rebind, RA9530 pen policy"
 arch=('any')
 url="https://github.com/CerteKim/zcc-aur"
@@ -87,6 +87,7 @@ source=(
     'libcamera-ov13858.yaml'
     '89-xiaomi-book-cover-backlight.rules'
     '99-xiaomi-power.conf'
+    '90-xiaomi-book-iris-power.conf'
 )
 sha256sums=(
     '538b0f1a39aee51974255a5d81c588e3a92f01dca2006268ad5ef0c56471b0cd'
@@ -112,7 +113,8 @@ sha256sums=(
     '471a666700b24905373c0cc01a038b00f7a14f967f7cf082c7f27d2f2739b666'
     '1ea04e3845fd6105e21aa4c665345abef64a05560ebac190f5c954cfa12c6676'
     '105752a52a65ffd5905dd636f171654d7763e617e21f8a5c20eb7bf2fc428a56'
-    '2fb8ba4bd961d81244dfea685dc2d163db178b7a94a41aeb3e1b202c6c7ceea7'
+    '011ff1e87133615e1a0b86ce914cf1b7ec0712ab25bbc8467f283dc20a5e387e'
+    '3e51ae8a945d5a6f353956c0d4c0eadf20f7406aeb9bf56ca7c319d48de1d685'
 )
 
 package() {
@@ -206,9 +208,14 @@ package() {
     install -Dm644 89-xiaomi-book-cover-backlight.rules \
         "$pkgdir/usr/lib/udev/rules.d/89-xiaomi-book-cover-backlight.rules"
 
-    # Keep RT wakeups (PipeWire, drm/msm gpu->worker, DPU commit, Iris IRQ) on
-    # A76 big cores (>355 little-core cap) without slamming to 2.995 GHz turbo.
+    # Keep RT wakeups (PipeWire, drm/msm gpu->worker, DPU commit, Iris IRQ)
+    # from slamming big cores to 2.995 GHz turbo.
     install -Dm644 99-xiaomi-power.conf \
         "$pkgdir/usr/lib/sysctl.d/99-xiaomi-power.conf"
+
+    # Drop 70-xiaomi-book-iris.conf's 4 GB/s UHD video-mem peak DDR vote while
+    # keeping sc_test_perf_profile=4 (533 MHz headroom for 4K60 + DVFS).
+    install -Dm644 90-xiaomi-book-iris-power.conf \
+        "$pkgdir/usr/lib/modprobe.d/90-xiaomi-book-iris-power.conf"
 
 }
