@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:42:00 +0800
+Subject: [PATCH] drm/msm/dp: fix pm_runtime refcount leak in msm_dp_bridge_detect
+
+msm_dp_bridge_detect() always takes a runtime PM reference via
+pm_runtime_resume_and_get(), intending to keep one reference held while
+priv->plugged is true.  However, if priv->plugged was already true on
+entry, each subsequent detect() call leaks an additional reference while
+connected and fails to drop the originally held reference on disconnect,
+leaving the DP controller permanently runtime-active.
+
+Track was_plugged before probing and release the extra reference when it
+was already set (adapted from robertijtsma/surface-pro-x-sq2-linux).
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 4dcbd9b..eceeac2 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -896,6 +896,7 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 	u8 dpcd[DP_RECEIVER_CAP_SIZE];
+ 	struct drm_dp_desc desc;
+ 	bool phy_deinit;
++	bool was_plugged;
+ 	int ret;
+ 
+ 	dp = to_dp_bridge(bridge)->msm_dp_display;
+@@ -909,6 +910,7 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 		return status;
+ 	}
+ 
++	was_plugged = priv->plugged;
+ 	phy_deinit = msm_dp_display_host_phy_init(priv);
+ 
+ 	msm_dp_aux_enable_xfers(priv->aux, true);
+@@ -961,6 +963,9 @@ enum drm_connector_status msm_dp_bridge_detect(struct drm_bridge *bridge,
+ 		pm_runtime_put_sync(&dp->pdev->dev);
+ 	}
+ 
++	if (was_plugged)
++		pm_runtime_put_sync(&dp->pdev->dev);
++
+ 	return status;
+ }
+ 

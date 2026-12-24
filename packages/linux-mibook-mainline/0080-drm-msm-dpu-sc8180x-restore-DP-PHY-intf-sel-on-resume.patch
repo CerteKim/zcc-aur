@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:40:00 +0800
+Subject: [PATCH] drm/msm/dpu: sc8180x: restore DP PHY intf sel on runtime resume
+
+On SC8180X, dpu_kms_hw_init() programs MDP_DP_PHY_INTF_SEL ({1, 2}) once at
+probe time, but dpu_runtime_resume() never re-applies it after MDSS_GDSC
+collapses during s2idle suspend or display runtime suspend.  As a result,
+external USB-C DisplayPort output (mdss_dp0) loses its INTF-to-DP-PHY
+routing after resume.
+
+Factor out dpu_kms_setup_dp_phy_intf_sel() and invoke it from both
+dpu_kms_hw_init() and dpu_runtime_resume() (matching upstream msm-next
+commit a344ff0f2e18, adapted from robertijtsma/surface-pro-x-sq2-linux).
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index da3556e..8548307 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -1135,6 +1135,16 @@ unsigned long dpu_kms_get_clk_rate(struct dpu_kms *dpu_kms, char *clock_name)
+ 
+ #define	DPU_PERF_DEFAULT_MAX_CORE_CLK_RATE	412500000
+ 
++static void dpu_kms_setup_dp_phy_intf_sel(struct dpu_kms *dpu_kms)
++{
++	if (!dpu_kms || !dpu_kms->hw_mdp || !dpu_kms->hw_mdp->ops.dp_phy_intf_sel)
++		return;
++
++	if (of_device_is_compatible(dpu_kms->pdev->dev.of_node, "qcom,sc8180x-dpu"))
++		dpu_kms->hw_mdp->ops.dp_phy_intf_sel(dpu_kms->hw_mdp,
++						     (unsigned int[]){ 1, 2, });
++}
++
+ static int dpu_kms_hw_init(struct msm_kms *kms)
+ {
+ 	struct dpu_kms *dpu_kms;
+@@ -1246,8 +1256,7 @@ static int dpu_kms_hw_init(struct msm_kms *kms)
+ 	 * the INTF <->DP relationship isn't static anymore, this needs to be
+ 	 * configured through the DT.
+ 	 */
+-	if (of_device_is_compatible(dpu_kms->pdev->dev.of_node, "qcom,sc8180x-dpu"))
+-		dpu_kms->hw_mdp->ops.dp_phy_intf_sel(dpu_kms->hw_mdp, (unsigned int[]){ 1, 2, });
++	dpu_kms_setup_dp_phy_intf_sel(dpu_kms);
+ 
+ 	dpu_kms->hw_intr = dpu_hw_intr_init(dev, dpu_kms->mmio, dpu_kms->catalog);
+ 	if (IS_ERR(dpu_kms->hw_intr)) {
+@@ -1464,6 +1473,7 @@ static int __maybe_unused dpu_runtime_resume(struct device *dev)
+ 	}
+ 
+ 	dpu_vbif_init_memtypes(dpu_kms);
++	dpu_kms_setup_dp_phy_intf_sel(dpu_kms);
+ 
+ 	drm_for_each_encoder(encoder, ddev)
+ 		dpu_encoder_virt_runtime_resume(encoder);

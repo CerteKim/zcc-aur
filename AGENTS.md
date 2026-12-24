@@ -100,7 +100,7 @@ Windows 安装的厂商数据，**不进 git，仓库里也没有采集脚本**�
 
 ## 5. 内核包（`linux-mibook-mainline`）
 
-* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 79 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，`7.3.8-9` 摘除早期临时禁用 DPU UBWC scanout 的补丁以恢复 `DRM_FORMAT_MOD_QCOM_COMPRESSED`，`7.3.8-10` 增加 `0078` 修复 Adreno 680 的 `UCHE_GMEM_RANGE_MIN` / `MSM_PARAM_GMEM_BASE` 2 MiB 对齐问题，`7.3.8-11` 增加 `0079` 将 GPU 空闲唤醒提频收窄到 `+1` OPP 而保留 fence deadline 原版急救提频，其余按序编号为 `0001..0079`），
+* 源是 `cdn.kernel.org` 的 `linux-7.3.8.tar.xz`，delta 是平铺的 85 个补丁（原 7.3 的 DPU DSC `DIV_ROUND_UP` 与 `a6xx_pm_resume` 两处已合入上游 7.3.8 并摘除，`7.3.8-9` 摘除早期临时禁用 DPU UBWC scanout 的补丁以恢复 `DRM_FORMAT_MOD_QCOM_COMPRESSED`，`7.3.8-10` 增加 `0078` 修复 Adreno 680 的 `UCHE_GMEM_RANGE_MIN` / `MSM_PARAM_GMEM_BASE` 2 MiB 对齐问题，`7.3.8-11` 增加 `0079` 将 GPU 空闲唤醒提频收窄到 `+1` OPP 而保留 fence deadline 原版急救提频，`7.3.8-12` 吸纳 `robertijtsma/surface-pro-x-sq2-linux` 的 6 项 SC8180X 通用修复 `0080..0085`，其余按序编号为 `0001..0085`），
   它们是分支 `xiaomi-mainline-7.3`（基线 `upstream-v7.3`）的 `git format-patch` 导出。
 * `arch=("aarch64")`，`options=("!strip")`，`makedepends` 见 PKGBUILD。
 * 安装布局（`/boot` 下都是自己的名字，可与别的内核并存）：
@@ -179,6 +179,7 @@ tc/netkit 路径需要 `NET_SCH_INGRESS`/`NET_CLS_BPF`/`NET_CLS_ACT` 与
 | 0075 (7.3.8) | `usb: dwc3-qcom: allow usb_prim runtime suspend when unplugged`。去掉 `&usb_prim_dwc3` 的 `role-switch-default-mode = "host"`，仅对 `OTG && usb-role-switch` 启用 runtime PM，并修复 `dwc3-qcom-legacy.c` 三处缺陷（非 host 态不做 L2 校验、resume 恢复 VBUS override、`.prepare` 直接放行 + `pm_resume` 同步 `pm_runtime_set_active()`）。未插外设或仅插充电器时 `usb30_prim_gdsc` 断电、`a6f8800`/`a600000` 自动 `suspended`，插拔 U 盘与充电器正常恢复；`usb_mp`（键盘盖）保持 `on` 不受影响。 |
 | 0076 (7.3.8) | `clk: qcom: gcc-sc8180x: guard pcie2 tbu and display axi clocks`。在 `sc8180x.dtsi` 给 `&pcie2` 补上 `GCC_AGGRE_NOC_PCIE_TBU_CLK`（`"tbu"`），并为 `gcc_aggre_noc_pcie_tbu_clk`、`gcc_disp_hf_axi_clk`、`gcc_disp_sf_axi_clk` 加上 `CLK_IGNORE_UNUSED`，作为未来移除 `clk_ignore_unused` 的前置安全保障。 |
 | 0077 (7.3.8) | `slimbus: qcom-ngd-ctrl: add stream disable support and free wcd934x sruntime`。主线 `qcom-ngd-ctrl.c` 只实现了 `enable_stream` 却把 `disable_stream` 留空，且 `slim_stream_disable()` 发出的 `CORE` reconfig 消息被 NGD 驱动静默丢弃，导致首次播音后 ADSP SLIMbus 通道 144/145 永久占用、ADSP 0% 睡眠。补齐 `qcom_slim_ngd_disable_stream()`（`SLIM_USR_MC_CHAN_CTRL` `SLIM_CH_REMOVE` + `SLIM_USR_MC_RECONFIG_NOW`）并在 `wcd934x_hw_free()` 释放 `dai_data->sruntime`，播音后 `slim-ngd.1`/`sdw-master`/`wsa881x` 全部 `suspended`，s2idle 期间 ADSP 睡眠率达 98%+。**通用主线缺陷，值得发上游**。 |
+| 0080–0085 (7.3.8) | 吸纳自 `robertijtsma/surface-pro-x-sq2-linux` 的 6 项 SC8180X 通用修复：`0080` 在 `dpu_runtime_resume()` 重写 SC8180X 的 `MDP_DP_PHY_INTF_SEL`（上游 `msm-next` `a344ff0f2e18`），修复外接 USB-C DP 在 `MDSS_GDSC` 休眠恢复后失联；`0081` 修复外置 HPD bridge 下 DP AUX reset、1 µs `HPD_REFTIMER` 使能与 `msm_dp_aux_is_link_connected()` 状态判断；`0082` 修复 `msm_dp_bridge_detect()` 重复探测/拔出时的 `pm_runtime` 引用计数泄漏；`0083` 在 `dpu_encoder_kickoff()` 前递增 `frame_pending` 消除 frame-done IRQ 竞态；`0084` 将 `disp_cc_mdss_mdp_clk_src` 切为 `clk_rcg2_shared_no_init_park_ops` 避免初始化时 park 正在扫描的 UEFI 显示时钟；`0085` 为 Adreno 680 启用专属 `a680_hwcg` 时钟门控表（保留 `a6xx_set_hwcg()` 末尾统一写 `RBBM_CLOCK_CNTL`，避免表内提前开时钟门控）。 |
 
 ---
 

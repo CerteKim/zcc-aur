@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:41:00 +0800
+Subject: [PATCH] drm/msm/dp: fix AUX reset, reftimer and external-HPD link status
+
+When using an external HPD bridge (such as pmic_glink_altmode ->
+aux-hpd-bridge on SC8180X), the DP controller's internal HPD block stays
+disabled:
+- Clear REG_DP_AUX_TRANS_CTRL before pulsing DP_AUX_CTRL_RESET so stale
+  transfer state does not survive an AUX reset / resume.
+- Enable DP_DP_HPD_REFTIMER_ENABLE in msm_dp_aux_enable() so the 1 us
+  AUX/HPD reference timer keeps running after MDSS_GDSC collapse even
+  without internal HPD enabled.
+- In msm_dp_aux_is_link_connected(), fall back to aux->enable_xfers when
+  DP_DP_HPD_CTRL_HPD_EN is clear instead of reading an inactive internal
+  HPD status register.
+
+Adapted from robertijtsma/surface-pro-x-sq2-linux (upstream drm/msm/dp v4).
+
+Signed-off-by: Certe Kim <18364439+CerteKim@users.noreply.github.com>
+---
+ drivers/gpu/drm/msm/dp/dp_aux.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_aux.c b/drivers/gpu/drm/msm/dp/dp_aux.c
+index 3825a2f..05376c6 100644
+--- a/drivers/gpu/drm/msm/dp/dp_aux.c
++++ b/drivers/gpu/drm/msm/dp/dp_aux.c
+@@ -76,6 +76,8 @@ static void msm_dp_aux_reset(struct msm_dp_aux_private *aux)
+ {
+ 	u32 aux_ctrl;
+ 
++	msm_dp_write_aux(aux, REG_DP_AUX_TRANS_CTRL, 0);
++
+ 	aux_ctrl = msm_dp_read_aux(aux, REG_DP_AUX_CTRL);
+ 
+ 	aux_ctrl |= DP_AUX_CTRL_RESET;
+@@ -88,7 +90,12 @@ static void msm_dp_aux_reset(struct msm_dp_aux_private *aux)
+ 
+ static void msm_dp_aux_enable(struct msm_dp_aux_private *aux)
+ {
+-	u32 aux_ctrl;
++	u32 aux_ctrl, reftimer;
++
++	/* Keep the 1us AUX/HPD reference timer running even without internal HPD. */
++	reftimer = msm_dp_read_aux(aux, REG_DP_DP_HPD_REFTIMER);
++	reftimer |= DP_DP_HPD_REFTIMER_ENABLE;
++	msm_dp_write_aux(aux, REG_DP_DP_HPD_REFTIMER, reftimer);
+ 
+ 	aux_ctrl = msm_dp_read_aux(aux, REG_DP_AUX_CTRL);
+ 
+@@ -672,6 +679,10 @@ u32 msm_dp_aux_is_link_connected(struct drm_dp_aux *msm_dp_aux)
+ 		container_of(msm_dp_aux, struct msm_dp_aux_private, msm_dp_aux);
+ 	u32 status;
+ 
++	/* External HPD bridges leave HPD_CTRL disabled; use HPD xfer state instead. */
++	if (!(msm_dp_read_aux(aux, REG_DP_DP_HPD_CTRL) & DP_DP_HPD_CTRL_HPD_EN))
++		return aux->enable_xfers ? 1 : 0;
++
+ 	status = msm_dp_read_aux(aux, REG_DP_DP_HPD_INT_STATUS);
+ 	status >>= DP_DP_HPD_STATE_STATUS_BITS_SHIFT;
+ 	status &= DP_DP_HPD_STATE_STATUS_BITS_MASK;
